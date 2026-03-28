@@ -270,6 +270,15 @@ void handleLoadStore(const string& line, int index, Instruction& currInst, unord
         }
         if(numCount == 3) break;
     }
+    if(numCount == 2 && immStr != "") {
+        currInst.imm = label_to_mem[immStr];
+    }
+    if(numCount == 0 && currNum != "") {
+        currInst.src2 = stoi(currNum);
+    }
+    else if(numCount == 1 && currNum != "") {
+        currInst.src1 = stoi(currNum);
+    }
 
 }
 
@@ -328,5 +337,8 @@ void handleJump(const string& line, int index, Instruction& currInst, unordered_
         else {
             if(line[i] != ' '  && line[i] != '\n') label += line[i];
         }
+    }
+    if(label != "") {
+        currInst.imm = label_to_pc[label];
     }
 }
