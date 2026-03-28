@@ -25,54 +25,28 @@ public:
     // register alias table / reorder buffer
 
     std::vector<ExecutionUnit> units;
+    std::unordered_map<std::string, int> label_to_pc;
+    std::unordered_map<std::string, int> label_to_mem;
     LoadStoreQueue* lsq;
     BranchPredictor bp;
 
-    Processor(ProcessorConfig& config) {
-        pc = 0;
-        clock_cycle = 0;
-        ARF.resize(config.num_regs, 0);
-        Memory.resize(config.mem_size);
+    Processor(ProcessorConfig& config);
 
-        // Instantiate Hardware Units
-        // Adder
-        // Multiplier
-        // Divider
-        // Branch Computation
-        // Bitwise Logic
-        // Load-Store Unit
-    }
+    void loadProgram(const std::string& filename);
 
-    void loadProgram(const std::string& filename) {
-        std::ifstream file(filename);
-    }
+    void flush();
 
-    void flush() {};
+    void broadcastOnCDB();
 
-    void broadcastOnCDB() {};
+    void stageFetch();
 
-    void stageFetch() {};
+    void stageDecode();
 
-    void stageDecode() {};
+    void stageExecuteAndBroadcast();
 
-    void stageExecuteAndBroadcast() {};
+    void stageCommit();
 
-    void stageCommit() {};
+    bool step();
 
-    bool step() {
-        clock_cycle++;
-        return true; // return false if CPU has no more to do after this cycle
-    }
-
-    void dumpArchitecturalState() {
-        std::cout << "\n=== ARCHITECTURAL STATE (CYCLE " << clock_cycle << ") ===\n";
-        for (int i = 0; i < ARF.size(); i++) {
-            std::cout << "x" << i << ": " << std::setw(4) << ARF[i] << " | ";
-            if ((i+1) % 8 == 0) std::cout << std::endl;
-        }
-        if (exception) {
-            std::cout << "EXCEPTION raised by instruction " << pc + 1 << std::endl;
-        }
-        std::cout << "Branch Predictor Stats: " << bp.correct_predictions << "/" << bp.total_branches << " correct.\n";
-    }
+    void dumpArchitecturalState();
 };
