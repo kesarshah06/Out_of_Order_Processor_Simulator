@@ -35,9 +35,23 @@ struct ProcessorConfig {
 struct ROBEntry {
     // valid bit, ready bit, architectural register ID
     // other fields as required
+    bool validbit;
+    bool readybit;
+    int arch_reg_id;
+    int reg_value;
 };
 
 struct RSEntry {
     // value, tag, ready ... for both operands
     // other fields as required
+    int src1_value;
+    int src2_value;
+    int src1_tag;
+    int src2_tag;
+    bool src1_ready;
+    bool src2_ready;
+    bool src1_valid;
+    bool src2_valid;
+    OpCode op;
+    int dest_rob_id;
 };
