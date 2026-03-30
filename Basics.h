@@ -55,3 +55,11 @@ struct RSEntry {
     OpCode op;
     int dest_rob_id;
 };
+
+class RegisterFile {
+public:
+    std::vector<int> regs;
+
+    int read(int reg) const;
+    void write(int reg, int value);
+};
