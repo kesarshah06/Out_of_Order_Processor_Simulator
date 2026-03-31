@@ -15,6 +15,10 @@ struct PipelineStage {
     bool taken;
     int target_pc;
 };
+<<<<<<< Updated upstream
+=======
+
+>>>>>>> Stashed changes
 struct Result {
     int tag;
     bool is_branch;
