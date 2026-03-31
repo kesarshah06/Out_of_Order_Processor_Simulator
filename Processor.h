@@ -12,6 +12,13 @@ class Processor {
 public:
     int pc;
     int clock_cycle;
+    int rob_size;
+    int logic_rs_size;
+    int adder_rs_size;
+    int mult_rs_size;
+    int div_rs_size;
+    int br_rs_size;
+    int lsq_rs_size;
 
     // pipeline registers
 
@@ -19,6 +26,7 @@ public:
 
     // architectural state (do not change)
     std::vector<int> ARF; // regFile
+    std::vector<int> RAT;
     std::vector<int> Memory; // Memory
     bool exception = false; // exception bit
 
@@ -29,6 +37,11 @@ public:
     std::unordered_map<std::string, int> label_to_mem;
     LoadStoreQueue* lsq;
     BranchPredictor bp;
+
+    std::vector<Instruction> fetch_buffer;
+
+    std::vector<ROBEntry> ROB;
+    std::unordered_map<UnitType, std::vector<RSEntry>> RS;
 
     Processor(ProcessorConfig& config);
 

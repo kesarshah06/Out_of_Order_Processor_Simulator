@@ -8,7 +8,7 @@ class BranchPredictor {
 public:
     int total_branches = 0;
     int correct_predictions = 0;
-    int state = 0;
+    //int state = 0;
     std::unordered_map<int, int> state; 
     
     int predict(int current_pc, int imm, OpCode op) ;

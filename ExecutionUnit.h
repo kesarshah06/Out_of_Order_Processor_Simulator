@@ -15,6 +15,23 @@ struct PipelineStage {
     bool taken;
     int target_pc;
 };
+struct Result {
+    int tag;
+    bool is_branch;
+    long long value;  // valid if not branch
+    bool taken;       // valid if branch
+    int target_pc;    // valid if branch
+};
+
+class CommonDataBus {
+public:
+    std::vector<Result> broadcasts;
+    void addResult(const Result& res);
+    const std::vector<Result>& getResults() const;
+    void clear();
+    bool hasResult() const;
+};
+
 class ExecutionUnit {
 public:
     // per-unit reservation station
@@ -42,22 +59,5 @@ public:
     //execution
     void produceResult(CommonDataBus& cdb, const PipelineStage& stage);
 
-};
-
-struct Result {
-    int tag;
-    bool is_branch;
-    long long value;  // valid if not branch
-    bool taken;       // valid if branch
-    int target_pc;    // valid if branch
-};
-
-class CommonDataBus {
-public:
-    std::vector<Result> broadcasts;
-    void addResult(const Result& res);
-    const std::vector<Result>& getResults() const;
-    void clear();
-    bool hasResult() const;
 };
 

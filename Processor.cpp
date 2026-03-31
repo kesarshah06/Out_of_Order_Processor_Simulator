@@ -6,7 +6,16 @@ Processor::Processor(ProcessorConfig& config) {
     pc = 0;
     clock_cycle = 0;
     ARF.resize(config.num_regs, 0);
-    Memory.resize(config.mem_size);
+    RAT.resize(config.num_regs, -1); // initialize RAT to -1 indicating all architectural registers are initially mapped to themselves
+    Memory.resize(config.mem_size, 0);
+
+    adder_rs_size = config.adder_rs_size;
+    mult_rs_size = config.mult_rs_size;
+    div_rs_size = config.div_rs_size;
+    logic_rs_size = config.logic_rs_size;
+    br_rs_size = config.br_rs_size;
+    lsq_rs_size = config.lsq_rs_size;
+    rob_size = config.rob_size;
 
     // Instantiate Hardware Units
     // Adder
@@ -73,6 +82,7 @@ void Processor::loadProgram(const std::string& filename) {
     }
     inTag = false;
     currentTag = "";
+    int memIndex = 0;
     // in second pass we will parse instructions and fill instruction memory
     for(const string& line : lines) {
         startofLine = false;   //  reset each line
@@ -86,8 +96,9 @@ void Processor::loadProgram(const std::string& filename) {
             if(line[i] == '#') break;
             if(line[i] == '.') { inMemTag = true; continue; }
             if(inMemTag && line[i] == ':') {
-                label_to_mem[currentTag] = Memory.size();
-                handleMemory(line, i, Memory);
+                label_to_mem[currentTag] = memIndex;
+                handleMemory(line, i, Memory, memIndex);
+                //cout << "Seen memory label: " << currentTag << " at Memory[" << label_to_mem[currentTag] << "]" << memIndex << endl;
                 inMemTag = false;
                 currentTag = "";
                 break;
@@ -117,9 +128,159 @@ void Processor::flush() {};
 
 void Processor::broadcastOnCDB() {};
 
-void Processor::stageFetch() {};
+void Processor::stageFetch() {
+    if(pc >= inst_memory.size()) return; // no more instructions to fetch
+    if(!fetch_buffer.empty()) return;
 
-void Processor::stageDecode() {};
+    Instruction inst = inst_memory[pc];
+    fetch_buffer.push_back(inst);
+    //cout << "Fetched instruction: " << inst_memory[pc].op << endl;
+    pc++;
+    if(isBranch(inst)) {
+        int target_pc = inst.imm; // calculate the target PC for branch instructions
+        bool prediction = bp.predict(inst.pc, inst.imm, inst.op); // get the branch prediction
+        if(prediction) {
+            pc = target_pc; // if predicted taken, update PC to target
+        }
+    }
+
+    if(inst.op == OpCode::J) {
+        pc = inst.imm; // for jump instruction, update PC to target
+    }
+
+    return;
+};
+
+void Processor::stageDecode() {
+    if(fetch_buffer.empty()) return; // nothing to fetch
+    // for simplicity, we will fetch one instruction per cycle
+
+    Instruction inst = fetch_buffer[0];
+    UnitType unit = getUnitType(inst);
+
+    if(ROB.size() >= rob_size) {
+        return; // stall if ROB is full
+    }
+    int rs_limit = 0;
+    
+    if(unit == UnitType::ADDER) {
+        rs_limit = adder_rs_size;
+    }
+    else if(unit == UnitType::MULTIPLIER) {
+        rs_limit = mult_rs_size;
+    }
+    else if(unit == UnitType::DIVIDER) {
+        rs_limit = div_rs_size;
+    }
+    else if(unit == UnitType::LOGIC) {
+        rs_limit = logic_rs_size;
+    }
+    else if(unit == UnitType::LOADSTORE) {
+        rs_limit = lsq_rs_size;
+    }
+    else if(unit == UnitType::BRANCH) {
+        rs_limit = br_rs_size;
+    }
+    if(RS[unit].size() >= rs_limit) {
+        return; // stall if RS is full
+    }
+    fetch_buffer.erase(fetch_buffer.begin()); // remove the instruction from fetch buffer
+    //cout << "Fetched instruction: " << inst.op << endl;
+    //cout << "Fetch buffer size: " << fetch_buffer.size() << endl;
+    //cout << "PC after fetch: " << pc << endl;
+    // after fetching, we will have the instruction in the fetch buffer and we will process it in the decode stage
+    ROBEntry newROBEntry;
+    newROBEntry.validbit = true;
+    newROBEntry.readybit = false;
+    newROBEntry.arch_reg_id = inst.dest;
+    newROBEntry.reg_value = 0; // will be updated when the instruction is executed
+
+    RSEntry newRSEntry;
+    newRSEntry.op = inst.op;
+    newRSEntry.dest_rob_id = ROB.size(); // the index of the new entry in the ROB will be the tag for this instruction
+    
+    newRSEntry.src1_ready = false;
+    newRSEntry.src2_ready = false;
+    newRSEntry.src1_valid = true; 
+    newRSEntry.src2_valid = true;
+    newRSEntry.src1_tag = -1;
+    newRSEntry.src2_tag = -1;
+    newRSEntry.src1_value = 0;
+    newRSEntry.src2_value = 0;
+
+    if(inst.src1 != -1) { 
+        // if there is a source register
+        if(RAT[inst.src1] == -1) { 
+            // if the source register is not renamed, it means it is ready in ARF
+            newRSEntry.src1_value = ARF[inst.src1];
+            newRSEntry.src1_ready = true;
+        }
+        else { 
+            // if the source register is renamed, we need to check the ROB to see if it is ready
+            int rob_id = RAT[inst.src1];
+            if(ROB[rob_id].readybit) {
+                newRSEntry.src1_value = ROB[rob_id].reg_value;
+                newRSEntry.src1_ready = true;
+            }
+            else {
+                newRSEntry.src1_tag = rob_id; 
+                newRSEntry.src1_ready = false;
+            }
+        }
+    }
+    else {
+        newRSEntry.src1_valid = false; 
+    }
+
+    if(inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI) {
+        newRSEntry.src2_value = inst.imm;
+        newRSEntry.src2_ready = true;
+    }
+    else if(inst.src2 != -1) { 
+        // if there is a second source register
+        if(RAT[inst.src2] == -1) { 
+            // if the source register is not renamed, it means it is ready in ARF
+            newRSEntry.src2_value = ARF[inst.src2];
+            newRSEntry.src2_ready = true;
+        }
+        else { 
+            // if the source register is renamed, we need to check the ROB to see if it is ready
+            int rob_id = RAT[inst.src2];
+            if(ROB[rob_id].readybit) {
+                newRSEntry.src2_value = ROB[rob_id].reg_value;
+                newRSEntry.src2_ready = true;
+            }
+            else {
+                newRSEntry.src2_tag = rob_id; 
+                newRSEntry.src2_ready = false;
+            }
+        }
+    }
+    else {
+        newRSEntry.src2_valid = false; 
+    }
+
+    if(inst.op == OpCode::SW) {
+        if(RAT[inst.src2] == -1) {
+            newRSEntry.src2_value = ARF[inst.src2];
+            newRSEntry.src2_ready = true;
+        }
+        else {
+            newRSEntry.src2_tag = RAT[inst.src2];
+            newRSEntry.src2_ready = false;
+        }
+    }
+
+    if (inst.dest != -1 && inst.dest != 0 &&
+        inst.op != OpCode::SW &&
+        !isBranch(inst)) {
+
+        RAT[inst.dest] = ROB.size(); // rename the destination register to the new ROB entry
+    }
+
+    RS[unit].push_back(newRSEntry); // add the instruction to the appropriate RS
+    ROB.push_back(newROBEntry); // add the instruction to the ROB
+};
 
 void Processor::stageExecuteAndBroadcast() {};
 
@@ -127,7 +288,15 @@ void Processor::stageCommit() {};
 
 bool Processor::step() {
     clock_cycle++;
-    return true; // return false if CPU has no more to do after this cycle
+    stageCommit();
+    stageExecuteAndBroadcast();
+    stageDecode();
+    stageFetch();
+    // halt when pipeline is drained and no more instructions
+    bool done = fetch_buffer.empty() &&
+                ROB.empty() &&
+                pc >= (int)inst_memory.size();
+    return !done;
 }
 
 void Processor::dumpArchitecturalState() {

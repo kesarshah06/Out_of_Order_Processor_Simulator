@@ -11,8 +11,10 @@ void handleImmediate (const string& line, int index, Instruction& currInst);
 void handleLoadStore (const string& line, int index, Instruction& currInst, unordered_map<string,int>& label_to_mem);
 void handleBranch    (const string& line, int index, Instruction& currInst, unordered_map<string,int>& label_to_pc);
 void handleJump      (const string& line, int index, Instruction& currInst, unordered_map<string,int>& label_to_pc);
+bool isBranch(const Instruction& inst);
+UnitType getUnitType(const Instruction& inst);
 
-void handleMemory(const string& line, int index, vector<int>& Memory) {
+void handleMemory(const string& line, int index, vector<int>& Memory, int& memIndex) {
     int currVal = 0;
     bool inVal = false;
     bool startofLine = false;
@@ -22,7 +24,8 @@ void handleMemory(const string& line, int index, vector<int>& Memory) {
         if(line[i] == '#') break; // comment, ignore rest of line
         if(line[i] == ' ' || line[i] == '\t' || line[i] == '\n') {
             if(inVal) {
-                Memory.push_back(currVal);
+                Memory[memIndex] = currVal;
+                memIndex++;
                 inVal = false;
                 currVal = 0;
                 continue;
@@ -34,7 +37,8 @@ void handleMemory(const string& line, int index, vector<int>& Memory) {
         }
     }
     if(inVal) {
-        Memory.push_back(currVal);
+        Memory[memIndex] = currVal;
+        memIndex++;
     }
 }
 
@@ -44,6 +48,8 @@ Instruction handleInst(const string& line, vector<Instruction>& inst_memory, uno
     bool gotOpcode = false;
     int pc = inst_memory.size();
     bool startofLine = false;
+    currInst.dest = currInst.src1 = currInst.src2 = -1;
+    currInst.imm = 0;
 
     for(int i=0; i<line.size(); i++) {
         if(!startofLine && (line[i]==' ' || line[i]=='\t' || line[i]=='\n')) continue;
@@ -78,7 +84,6 @@ Instruction handleInst(const string& line, vector<Instruction>& inst_memory, uno
             }
             else if(opcode == "addi") {
                 currInst.op = OpCode::ADDI;
-                
                 // parse dest, src1, imm
                 handleImmediate(line, i, currInst);
             }
@@ -251,7 +256,12 @@ void handleLoadStore(const string& line, int index, Instruction& currInst, unord
             }
             else if(numCount == 1) {
                 if(immStr != "") {
-                    currInst.imm = label_to_mem[immStr];
+                    if(isdigit(immStr[0]) || immStr[0] == '-') {
+                        currInst.imm = stoi(immStr);
+                    }
+                    else {
+                        currInst.imm = label_to_mem[immStr];
+                    }
                     immStr = "";
                     numCount++;
                 }
@@ -342,3 +352,31 @@ void handleJump(const string& line, int index, Instruction& currInst, unordered_
         currInst.imm = label_to_pc[label];
     }
 }
+
+bool isBranch(const Instruction& inst) {
+    return (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE);
+}
+
+UnitType getUnitType(const Instruction& inst) {
+    if(inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::SLT || inst.op == OpCode::ADDI || inst.op == OpCode::SLTI) {
+        return UnitType::ADDER;
+    }
+    else if(inst.op == OpCode::MUL) {
+        return UnitType::MULTIPLIER;
+    }
+    else if(inst.op == OpCode::DIV || inst.op == OpCode::REM) {
+        return UnitType::DIVIDER;
+    }
+    else if(inst.op == OpCode::LW || inst.op == OpCode::SW) {
+        return UnitType::LOADSTORE;
+    }
+    else if(isBranch(inst)) {
+        return UnitType::BRANCH;
+    }
+    else if(inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI) {
+        return UnitType::LOGIC; // can be handled by adder unit
+    }
+    // default case (should not happen for valid instructions)
+    return UnitType::ADDER;
+}
+
