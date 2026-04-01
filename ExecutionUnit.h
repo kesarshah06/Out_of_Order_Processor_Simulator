@@ -4,10 +4,18 @@
 #include <string>
 #include <optional>
 #include "Basics.h"
+#include "Processor.h"
 
+class RegisterFile {
+public:
+    std::vector<int> regs;
+
+    int read(int reg) const;
+    void write(int reg, int value);
+};
 struct PipelineStage {
     bool busy;
-    Instruction instr;
+    OpCode op;
     int tag;        // ROB tag
     int r1, r2;     // operands
     bool v1, v2;    // operand ready flags
@@ -15,16 +23,13 @@ struct PipelineStage {
     bool taken;
     int target_pc;
 };
-<<<<<<< Updated upstream
-=======
-
->>>>>>> Stashed changes
 struct Result {
     int tag;
     bool is_branch;
     long long value;  // valid if not branch
     bool taken;       // valid if branch
     int target_pc;    // valid if branch
+    bool has_exceptions = false; // flag for exception
 };
 
 class CommonDataBus {
@@ -34,34 +39,35 @@ public:
     const std::vector<Result>& getResults() const;
     void clear();
     bool hasResult() const;
+    bool hasExceptionBroadcast() const;
 };
 
 class ExecutionUnit {
 public:
+    ExecutionUnit(UnitType unit_name, const ProcessorConfig& cfg);
     // per-unit reservation station
     UnitType name;
     int latency;
-    
-    bool has_result = false; // result flag
-    bool has_exception = false; // exception flag
+    ProcessorConfig config;
+    std::unordered_map<UnitType, std::vector<RSEntry>> RS;
+
     // dependency handling
     void captureResult(const Result& res);
     void captureFromCDB(const CommonDataBus& cdb);
     //core cycle
-    void executeCycle();
+    void executeCycle(CommonDataBus& cdb);
     //pipline helpers
-    void advancePipeline();
+    void advancePipeline(CommonDataBus& cdb);
     void issueToPipeline(const RSEntry& entry);
     bool isPipelineEmpty() const;;
     //pipeline
     std::vector<std::optional<PipelineStage>> Pipeline; // size = latency
     //RS
-    void addToRS(const Instruction& instr, int rob_tag);
-    int selectOldestReadyInstruction() const;
-    void removeFromRS(int index);
-    bool hasFreeRSEntry() const;
+    bool addToRS(const Instruction& instr, int rob_tag,int src1_val, bool src1_ready,int src2_val, bool src2_ready);
+    int selectOldestReadyInstruction(UnitType unit) const;
+    void removeFromRS(size_t index, UnitType unit);
     //execution
     void produceResult(CommonDataBus& cdb, const PipelineStage& stage);
-
+   
 };
 

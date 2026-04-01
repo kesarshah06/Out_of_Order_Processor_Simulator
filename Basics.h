@@ -56,12 +56,6 @@ struct RSEntry {
     bool src2_valid;
     OpCode op;
     int dest_rob_id;
+    bool busy = false;
 };
 
-class RegisterFile {
-public:
-    std::vector<int> regs;
-
-    int read(int reg) const;
-    void write(int reg, int value);
-};

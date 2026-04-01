@@ -2,6 +2,15 @@
 #include "helpers.h"
 using namespace std;
 
+static ExecutionUnit* findExecutionUnitByType(std::vector<ExecutionUnit>& units, UnitType type) {
+    for (auto& unit : units) {
+        if (unit.name == type) {
+            return &unit;
+        }
+    }
+    return nullptr;
+}
+
 Processor::Processor(ProcessorConfig& config) {
     pc = 0;
     clock_cycle = 0;
@@ -24,6 +33,12 @@ Processor::Processor(ProcessorConfig& config) {
     // Branch Computation
     // Bitwise Logic
     // Load-Store Unit
+    units.emplace_back(UnitType::ADDER, config);
+    units.emplace_back(UnitType::MULTIPLIER, config);
+    units.emplace_back(UnitType::DIVIDER, config);
+    units.emplace_back(UnitType::BRANCH, config);
+    units.emplace_back(UnitType::LOGIC, config);
+    units.emplace_back(UnitType::LOADSTORE, config);
 }
 
 void Processor::loadProgram(const std::string& filename) {
@@ -157,34 +172,15 @@ void Processor::stageDecode() {
 
     Instruction inst = fetch_buffer[0];
     UnitType unit = getUnitType(inst);
+    ExecutionUnit* target_unit = findExecutionUnitByType(units, unit);
+    if (target_unit == nullptr) {
+        return;
+    }
 
     if(ROB.size() >= rob_size) {
         return; // stall if ROB is full
     }
-    int rs_limit = 0;
-    
-    if(unit == UnitType::ADDER) {
-        rs_limit = adder_rs_size;
-    }
-    else if(unit == UnitType::MULTIPLIER) {
-        rs_limit = mult_rs_size;
-    }
-    else if(unit == UnitType::DIVIDER) {
-        rs_limit = div_rs_size;
-    }
-    else if(unit == UnitType::LOGIC) {
-        rs_limit = logic_rs_size;
-    }
-    else if(unit == UnitType::LOADSTORE) {
-        rs_limit = lsq_rs_size;
-    }
-    else if(unit == UnitType::BRANCH) {
-        rs_limit = br_rs_size;
-    }
-    if(RS[unit].size() >= rs_limit) {
-        return; // stall if RS is full
-    }
-    fetch_buffer.erase(fetch_buffer.begin()); // remove the instruction from fetch buffer
+
     //cout << "Fetched instruction: " << inst.op << endl;
     //cout << "Fetch buffer size: " << fetch_buffer.size() << endl;
     //cout << "PC after fetch: " << pc << endl;
@@ -278,7 +274,19 @@ void Processor::stageDecode() {
         RAT[inst.dest] = ROB.size(); // rename the destination register to the new ROB entry
     }
 
-    RS[unit].push_back(newRSEntry); // add the instruction to the appropriate RS
+    const bool dispatched = target_unit->addToRS(
+        inst,
+        newRSEntry.dest_rob_id,
+        newRSEntry.src1_value,
+        newRSEntry.src1_ready,
+        newRSEntry.src2_value,
+        newRSEntry.src2_ready
+    );
+    if (!dispatched) {
+        return; // selected unit RS is full, stall decode
+    }
+
+    fetch_buffer.erase(fetch_buffer.begin()); // remove the instruction from fetch buffer
     ROB.push_back(newROBEntry); // add the instruction to the ROB
 };
 

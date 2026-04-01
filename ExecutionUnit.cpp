@@ -1,6 +1,49 @@
 #include "Basics.h"
 #include "ExecutionUnit.h"
 #include "BranchPredictor.h"
+#include "helpers.h"
+
+ExecutionUnit::ExecutionUnit(UnitType unit_name, const ProcessorConfig& cfg) : name(unit_name), config(cfg) {
+    RS[UnitType::ADDER].resize(config.adder_rs_size);
+    RS[UnitType::MULTIPLIER].resize(config.mult_rs_size);
+    RS[UnitType::DIVIDER].resize(config.div_rs_size);
+    RS[UnitType::LOGIC].resize(config.logic_rs_size);
+    RS[UnitType::LOADSTORE].resize(config.lsq_rs_size);
+    RS[UnitType::BRANCH].resize(config.br_rs_size);
+
+    switch (name) {
+        case UnitType::ADDER:
+            latency = config.add_lat;
+            break;
+        case UnitType::MULTIPLIER:
+            latency = config.mul_lat;
+            break;
+        case UnitType::DIVIDER:
+            latency = config.div_lat;
+            break;
+        case UnitType::LOADSTORE:
+            latency = config.mem_lat;
+            break;
+        case UnitType::LOGIC:
+            latency = config.logic_lat;
+            break;
+        case UnitType::BRANCH:
+            latency = config.add_lat;
+            break;
+    }
+    if (latency < 1) {
+        latency = 1;
+    }
+    Pipeline.resize(latency);
+}
+
+int RegisterFile::read(int reg) const {
+    return regs[reg];
+}
+
+void RegisterFile::write(int reg, int value) {
+    regs[reg] = value;
+}
 
 void CommonDataBus::addResult(const Result& res) {
     broadcasts.push_back(res);
@@ -18,14 +61,35 @@ bool CommonDataBus::hasResult() const {
     return !broadcasts.empty();
 }
 
-void ExecutionUnit::executeCycle() {
-    advancePipeline();
+bool CommonDataBus::hasExceptionBroadcast() const {
+    for (const Result& res : broadcasts) {
+        if (res.has_exceptions) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ExecutionUnit::executeCycle(CommonDataBus& cdb) {
+    advancePipeline(cdb);
 }
 
 void ExecutionUnit::captureResult(const Result& res) {
-    // Hook point for waking dependent RS entries from a broadcast.
-    (void)res;
+    for (auto& [unit, slots] : RS) {
+        for (auto& slot : slots) {
+            if (!slot.busy) continue;
+            if (!slot.src1_ready && slot.src1_tag == res.tag) {
+                slot.src1_value = res.value;
+                slot.src1_ready = true;
+            }
+            if (!slot.src2_ready && slot.src2_tag == res.tag) {
+                slot.src2_value = res.value;
+                slot.src2_ready = true;
+            }
+        }
+    }
 }
+
 
 void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
     for (const Result& res : cdb.getResults()) {
@@ -33,37 +97,38 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
     }
 }
 
-void ExecutionUnit::advancePipeline() {
+void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
     if (Pipeline.empty()) {
         return;
     }
-
+    if (Pipeline[0].has_value()) {
+        produceResult(cdb, Pipeline[0].value());
+    }
     for (size_t i = 0; i + 1 < Pipeline.size(); ++i) {
         Pipeline[i] = Pipeline[i + 1];
     }
     Pipeline.back() = std::nullopt;
+    if (Pipeline[0].has_value()) {
+        produceResult(cdb, Pipeline[0].value());
+    }
 }
 
 void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
     if (Pipeline.empty() || Pipeline.back().has_value()) {
         return;
     }
-
+    if (!entry.src1_ready || !entry.src2_ready) {
+        return;
+    }
     PipelineStage stage{};
     stage.busy = true;
+    stage.op = entry.op;
     stage.tag = entry.dest_rob_id;
     stage.r1 = entry.src1_value;
     stage.r2 = entry.src2_value;
     stage.v1 = entry.src1_ready;
     stage.v2 = entry.src2_ready;
     stage.taken = false;
-    stage.target_pc = 0;
-    stage.instr.op = entry.op;
-    stage.instr.dest = entry.dest_rob_id;
-    stage.instr.src1 = entry.src1_value;
-    stage.instr.src2 = entry.src2_value;
-    stage.instr.imm = 0;
-    stage.instr.pc = 0;
 
     Pipeline.back() = stage;
 }
@@ -76,175 +141,154 @@ bool ExecutionUnit::isPipelineEmpty() const {
     }
     return true;
 }
+//std::unordered_map<UnitType, std::vector<RSEntry>> RS;
+bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, bool src1_ready,int src2_val, bool src2_ready) {
+    UnitType unit = getUnitType(instr);
+    auto& slots = RS[unit];
 
-void ExecutionUnit::addToRS(const Instruction& instr, int rob_tag) {
-    
+    for (auto& slot : slots) {
+        if (!slot.busy) {
+            slot.busy        = true;
+            slot.op          = instr.op;
+            slot.dest_rob_id = rob_tag;
+            slot.src1_value  = src1_val;
+            slot.src1_ready  = src1_ready;
+            slot.src2_value  = src2_val;
+            slot.src2_ready  = src2_ready;
+            return true;
+        }
+    }
+    //RS full, must stall
+    return false;
 }
 
-int ExecutionUnit::selectOldestReadyInstruction() const {
-    return -1; //implement
+int ExecutionUnit::selectOldestReadyInstruction(UnitType unit) const {
+    const auto& rs_entries = RS.at(unit);
+    int oldest_index = -1;
+    int lowest_rob_tag = INT32_MAX;
+    for (size_t i = 0; i < rs_entries.size(); ++i) {
+        if (!rs_entries[i].busy) {
+            continue;
+        }
+        if (rs_entries[i].src1_ready && rs_entries[i].src2_ready) {
+            if (rs_entries[i].dest_rob_id < lowest_rob_tag) {
+                lowest_rob_tag = rs_entries[i].dest_rob_id;
+                oldest_index = static_cast<int>(i);
+            }
+        }
+    }
+    return oldest_index;
 }
 
-void ExecutionUnit::removeFromRS(int index) {
-    
+void ExecutionUnit::removeFromRS(size_t index, UnitType unit) {
+    auto& rs_entries = RS[unit];
+    if ( index < rs_entries.size()) {
+        rs_entries[index].busy = false; // mark the slot as free
+    }
 }
 
-bool ExecutionUnit::hasFreeRSEntry() const {
-    return true; //implement
-}
 
 void ExecutionUnit::produceResult(CommonDataBus& cdb, const PipelineStage& stage) {
-    const Instruction& instr = stage.instr;
+    const OpCode op = stage.op;
     const int tag = stage.tag;
+    const auto broadcastException = [&]() {
+        cdb.addResult(Result{tag, false, 0, false, 0, true});
+    };
 
-    has_result = false;
-    has_exception = false;
-
-    switch (instr.op) {
-        case OpCode::ADD: {
-            long long tmp = static_cast<long long>(instr.src1) + static_cast<long long>(instr.src2);
-            if (tmp > INT32_MAX || tmp < INT32_MIN) {
-                has_exception = true;
-                break;
-            }
-            has_result = true;
-            cdb.addResult(Result{tag, false, tmp, false, 0});
-            break;
-        }
+    switch (op) {
+        case OpCode::ADD:
         case OpCode::ADDI: {
-            long long tmp = static_cast<long long>(instr.src1) + static_cast<long long>(instr.imm);
+            long long tmp = static_cast<long long>(stage.r1) + static_cast<long long>(stage.r2);
             if (tmp > INT32_MAX || tmp < INT32_MIN) {
-                has_exception = true;
+                broadcastException();
                 break;
             }
-            has_result = true;
-            cdb.addResult(Result{tag, false, tmp, false, 0});
+            cdb.addResult(Result{tag, false, tmp, false, 0, false});
             break;
         }
         case OpCode::SUB: {
-            long long tmp = static_cast<long long>(instr.src1) - static_cast<long long>(instr.src2);
+            long long tmp = static_cast<long long>(stage.r1) - static_cast<long long>(stage.r2);
             if (tmp > INT32_MAX || tmp < INT32_MIN) {
-                has_exception = true;
+                broadcastException();
                 break;
             }
-            has_result = true;
-            cdb.addResult(Result{tag, false, tmp, false, 0});
+            cdb.addResult(Result{tag, false, tmp, false, 0, false});
             break;
         }
         case OpCode::REM: {
-            if (instr.src2 == 0) {
-                has_exception = true;
+            if (stage.r2 == 0) {
+                broadcastException();
                 break;
             }
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 % instr.src2, false, 0});
+            cdb.addResult(Result{tag, false, stage.r1 % stage.r2, false, 0, false});
             break;
         }
         case OpCode::MUL: {
-            long long tmp = static_cast<long long>(instr.src1) * static_cast<long long>(instr.src2);
+            long long tmp = static_cast<long long>(stage.r1) * static_cast<long long>(stage.r2);
             if (tmp > INT32_MAX || tmp < INT32_MIN) {
-                has_exception = true;
+                broadcastException();
                 break;
             }
-            has_result = true;
-            cdb.addResult(Result{tag, false, tmp, false, 0});
+            cdb.addResult(Result{tag, false, tmp, false, 0, false});
             break;
         }
         case OpCode::DIV: {
-            if (instr.src2 == 0) {
-                has_exception = true;
+            if (stage.r2 == 0) {
+                broadcastException();
                 break;
             }
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 / instr.src2, false, 0});
+            cdb.addResult(Result{tag, false, stage.r1 / stage.r2, false, 0, false});
             break;
         }
         case OpCode::LW:
         case OpCode::SW: {
-            int addr = instr.src1 + instr.imm;
+            int addr = stage.r1 + stage.r2;
             if (addr < 0 || addr >= 1024) {
-                has_exception = true;
+                broadcastException();
                 break;
             }
-            has_result = true;
-            cdb.addResult(Result{tag, false, addr, false, 0});
+            cdb.addResult(Result{tag, false, addr, false, 0, false});
             break;
         }
-        case OpCode::BEQ: {
-            bool taken = (instr.src1 == instr.src2);
-            BranchPredictor bp;
-            bp.update(instr.pc, taken ? instr.pc + instr.imm : instr.pc + 1, taken, true);
-            has_result = true;
-            cdb.addResult(Result{tag, true, 0, taken, taken ? instr.pc + instr.imm : instr.pc + 1});
-            break;
-        }
-        case OpCode::BNE: {
-            bool taken = (instr.src1 != instr.src2);
-            BranchPredictor bp;
-            bp.update(instr.pc, taken ? instr.pc + instr.imm : instr.pc + 1, taken, true);
-            has_result = true;
-            cdb.addResult(Result{tag, true, 0, taken, taken ? instr.pc + instr.imm : instr.pc + 1});
-            break;
-        }
-        case OpCode::BLT: {
-            bool taken = (instr.src1 < instr.src2);
-            BranchPredictor bp;
-            bp.update(instr.pc, taken ? instr.pc + instr.imm : instr.pc + 1, taken, true);
-            has_result = true;
-            cdb.addResult(Result{tag, true, 0, taken, taken ? instr.pc + instr.imm : instr.pc + 1});
-            break;
-        }
+        case OpCode::BEQ:
+        case OpCode::BNE:
+        case OpCode::BLT:
         case OpCode::BLE: {
-            bool taken = (instr.src1 <= instr.src2);
-            BranchPredictor bp;
-            bp.update(instr.pc, taken ? instr.pc + instr.imm : instr.pc + 1, taken, true);
-            has_result = true;
-            cdb.addResult(Result{tag, true, 0, taken, taken ? instr.pc + instr.imm : instr.pc + 1});
+            bool taken = false;
+            if (op == OpCode::BEQ) {
+                taken = (stage.r1 == stage.r2);
+            } else if (op == OpCode::BNE) {
+                taken = (stage.r1 != stage.r2);
+            } else if (op == OpCode::BLT) {
+                taken = (stage.r1 < stage.r2);
+            } else {
+                taken = (stage.r1 <= stage.r2);
+            }
+            cdb.addResult(Result{tag, true, 0, taken, stage.target_pc, false});
             break;
         }
-        case OpCode::SLT: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, (instr.src1 < instr.src2) ? 1 : 0, false, 0});
-            break;
-        }
+        case OpCode::SLT:
         case OpCode::SLTI: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, (instr.src1 < instr.imm) ? 1 : 0, false, 0});
+            cdb.addResult(Result{tag, false, (stage.r1 < stage.r2) ? 1 : 0, false, 0, false});
             break;
         }
         case OpCode::J: {
-            has_result = true;
-            cdb.addResult(Result{tag, true, 0, true, instr.pc + instr.imm});
+            cdb.addResult(Result{tag, true, 0, true, stage.target_pc, false});
             break;
         }
-        case OpCode::AND: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 & instr.src2, false, 0});
-            break;
-        }
-        case OpCode::OR: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 | instr.src2, false, 0});
-            break;
-        }
-        case OpCode::XOR: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 ^ instr.src2, false, 0});
-            break;
-        }
+        case OpCode::AND:
         case OpCode::ANDI: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 & instr.imm, false, 0});
+            cdb.addResult(Result{tag, false, stage.r1 & stage.r2, false, 0, false});
             break;
         }
+        case OpCode::OR:
         case OpCode::ORI: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 | instr.imm, false, 0});
+            cdb.addResult(Result{tag, false, stage.r1 | stage.r2, false, 0, false});
             break;
         }
+        case OpCode::XOR:
         case OpCode::XORI: {
-            has_result = true;
-            cdb.addResult(Result{tag, false, instr.src1 ^ instr.imm, false, 0});
+            cdb.addResult(Result{tag, false, stage.r1 ^ stage.r2, false, 0, false});
             break;
         }
     }
