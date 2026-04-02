@@ -4,9 +4,11 @@
 #include <vector>
 #include <iomanip>
 #include "Basics.h"
-#include "BranchPredictor.h"
 #include "ExecutionUnit.h"
+#include "BranchPredictor.h"
 #include "LoadStoreQueue.h"
+
+class LoadStoreQueue;
 
 class Processor {
 public:
@@ -43,6 +45,8 @@ public:
     std::vector<ROBEntry> ROB;
     std::unordered_map<UnitType, std::vector<RSEntry>> RS;
 
+    CommonDataBus cdb;
+
     Processor(ProcessorConfig& config);
 
     void loadProgram(const std::string& filename);
@@ -50,6 +54,8 @@ public:
     void flush();
 
     void broadcastOnCDB();
+
+    ExecutionUnit* findExecutionUnitByType(std::vector<ExecutionUnit>& units, UnitType type);
 
     void stageFetch();
 

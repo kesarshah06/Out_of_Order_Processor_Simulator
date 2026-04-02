@@ -2,6 +2,9 @@
 #include "ExecutionUnit.h"
 #include "BranchPredictor.h"
 #include "helpers.h"
+#include <iostream>
+#include <stdexcept>
+using namespace std;
 
 ExecutionUnit::ExecutionUnit(UnitType unit_name, const ProcessorConfig& cfg) : name(unit_name), config(cfg) {
     RS[UnitType::ADDER].resize(config.adder_rs_size);
@@ -117,6 +120,9 @@ void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
     if (!entry.src1_ready || !entry.src2_ready) {
         return;
     }
+
+    if (Pipeline.back().has_value()) return;
+
     PipelineStage stage{};
     stage.busy = true;
     stage.op = entry.op;
@@ -126,6 +132,7 @@ void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
     stage.v1 = entry.src1_ready;
     stage.v2 = entry.src2_ready;
     stage.taken = false;
+    stage.target_pc = entry.target_pc; // for branch instructions, the target PC is stored in the RSEntry
 
     Pipeline.back() = stage;
 }
@@ -154,6 +161,7 @@ bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, 
             slot.src2_ready  = src2_ready;
             slot.src1_tag    = src1_tag;
             slot.src2_tag    = src2_tag;
+            slot.target_pc   = instr.imm;
             return true;
         }
     }
@@ -233,6 +241,7 @@ void ExecutionUnit::produceResult(CommonDataBus& cdb, const PipelineStage& stage
         }
         case OpCode::DIV: {
             if (stage.r2 == 0) {
+                //cout << "Division by zero exception in ROB entry " << tag << endl;
                 broadcastException();
                 break;
             }

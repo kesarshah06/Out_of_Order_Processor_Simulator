@@ -13,6 +13,7 @@ struct Instruction {
     int src2;
     int imm;
     int pc;
+    bool predicted_taken = false;
 };
 
 struct ProcessorConfig {
@@ -32,6 +33,7 @@ struct ProcessorConfig {
     int div_rs_size = 2;
     int br_rs_size = 2;
     int lsq_rs_size = 32;
+    std::vector<int>* memory_ptr = nullptr; // pointer to processor's memory for load/store operations
 };
 
 struct ROBEntry {
@@ -41,6 +43,12 @@ struct ROBEntry {
     bool readybit;
     int arch_reg_id;
     int reg_value;
+    int inst_pc;
+    bool is_branch;
+    bool branch_taken;
+    int branch_target;
+    int branch_pc = -1;
+    bool predicted_taken = false;
 };
 
 struct RSEntry {
@@ -57,5 +65,6 @@ struct RSEntry {
     OpCode op;
     int dest_rob_id;
     bool busy = false;
+    int target_pc = 0;
 };
 

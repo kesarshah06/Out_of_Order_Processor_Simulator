@@ -2,15 +2,6 @@
 #include "helpers.h"
 using namespace std;
 
-static ExecutionUnit* findExecutionUnitByType(std::vector<ExecutionUnit>& units, UnitType type) {
-    for (auto& unit : units) {
-        if (unit.name == type) {
-            return &unit;
-        }
-    }
-    return nullptr;
-}
-
 Processor::Processor(ProcessorConfig& config) {
     pc = 0;
     clock_cycle = 0;
@@ -25,6 +16,8 @@ Processor::Processor(ProcessorConfig& config) {
     br_rs_size = config.br_rs_size;
     lsq_rs_size = config.lsq_rs_size;
     rob_size = config.rob_size;
+
+    config.memory_ptr = &Memory;
 
     // Instantiate Hardware Units
     // Adder
@@ -139,11 +132,16 @@ void Processor::loadProgram(const std::string& filename) {
     
 }
 
-void Processor::flush() {};
+void Processor::flush() {
+
+};
 
 void Processor::broadcastOnCDB() {};
 
 void Processor::stageFetch() {
+
+    //std::cerr << "[FETCH] pc=" << pc << " inst_memory.size=" << inst_memory.size() << "\n";
+
     if(pc >= inst_memory.size()) return; // no more instructions to fetch
     if(!fetch_buffer.empty()) return;
 
@@ -154,6 +152,7 @@ void Processor::stageFetch() {
     if(isBranch(inst)) {
         int target_pc = inst.imm; // calculate the target PC for branch instructions
         bool prediction = bp.predict(inst.pc, inst.imm, inst.op); // get the branch prediction
+        fetch_buffer[0].predicted_taken = prediction;
         if(prediction) {
             pc = target_pc; // if predicted taken, update PC to target
         }
@@ -162,7 +161,7 @@ void Processor::stageFetch() {
     if(inst.op == OpCode::J) {
         pc = inst.imm; // for jump instruction, update PC to target
     }
-
+    
     return;
 };
 
@@ -171,11 +170,6 @@ void Processor::stageDecode() {
     // for simplicity, we will fetch one instruction per cycle
 
     Instruction inst = fetch_buffer[0];
-    UnitType unit = getUnitType(inst);
-    ExecutionUnit* target_unit = findExecutionUnitByType(units, unit);
-    if (target_unit == nullptr) {
-        return;
-    }
 
     if(ROB.size() >= rob_size) {
         return; // stall if ROB is full
@@ -190,6 +184,16 @@ void Processor::stageDecode() {
     newROBEntry.readybit = false;
     newROBEntry.arch_reg_id = inst.dest;
     newROBEntry.reg_value = 0; // will be updated when the instruction is executed
+    newROBEntry.inst_pc = inst.pc; // store the PC of the instruction in the ROB entry for branch resolution
+    newROBEntry.predicted_taken = inst.predicted_taken;
+
+    if (isBranch(inst)) {
+        newROBEntry.is_branch = true;
+        newROBEntry.branch_pc = inst.pc;
+    }
+    else {
+        newROBEntry.is_branch = false;
+    }
 
     RSEntry newRSEntry;
     newRSEntry.op = inst.op;
@@ -204,100 +208,289 @@ void Processor::stageDecode() {
     newRSEntry.src1_value = 0;
     newRSEntry.src2_value = 0;
 
-    if(inst.src1 != -1) { 
-        // if there is a source register
-        if(RAT[inst.src1] == -1) { 
-            // if the source register is not renamed, it means it is ready in ARF
-            newRSEntry.src1_value = ARF[inst.src1];
-            newRSEntry.src1_ready = true;
-        }
-        else { 
-            // if the source register is renamed, we need to check the ROB to see if it is ready
-            int rob_id = RAT[inst.src1];
-            if(ROB[rob_id].readybit) {
-                newRSEntry.src1_value = ROB[rob_id].reg_value;
+    if (inst.op == OpCode::J) {
+        newRSEntry.src1_ready = true;
+        newRSEntry.src2_ready = true;
+        newRSEntry.src1_valid = false;
+        newRSEntry.src2_valid = false;
+        newRSEntry.target_pc = inst.imm;
+    }
+    else {
+        if(inst.src1 != -1) { 
+            // if there is a source register
+            if(RAT[inst.src1] == -1) { 
+                // if the source register is not renamed, it means it is ready in ARF
+                newRSEntry.src1_value = ARF[inst.src1];
                 newRSEntry.src1_ready = true;
             }
-            else {
-                newRSEntry.src1_tag = rob_id; 
-                newRSEntry.src1_ready = false;
+            else { 
+                // if the source register is renamed, we need to check the ROB to see if it is ready
+                int rob_id = RAT[inst.src1];
+                if(ROB[rob_id].readybit) {
+                    newRSEntry.src1_value = ROB[rob_id].reg_value;
+                    newRSEntry.src1_ready = true;
+                }
+                else {
+                    newRSEntry.src1_tag = rob_id; 
+                    newRSEntry.src1_ready = false;
+                }
             }
-        }
-    }
-    else {
-        newRSEntry.src1_valid = false; 
-    }
-
-    if(inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI) {
-        newRSEntry.src2_value = inst.imm;
-        newRSEntry.src2_ready = true;
-    }
-    else if(inst.src2 != -1) { 
-        // if there is a second source register
-        if(RAT[inst.src2] == -1) { 
-            // if the source register is not renamed, it means it is ready in ARF
-            newRSEntry.src2_value = ARF[inst.src2];
-            newRSEntry.src2_ready = true;
-        }
-        else { 
-            // if the source register is renamed, we need to check the ROB to see if it is ready
-            int rob_id = RAT[inst.src2];
-            if(ROB[rob_id].readybit) {
-                newRSEntry.src2_value = ROB[rob_id].reg_value;
-                newRSEntry.src2_ready = true;
-            }
-            else {
-                newRSEntry.src2_tag = rob_id; 
-                newRSEntry.src2_ready = false;
-            }
-        }
-    }
-    else {
-        newRSEntry.src2_valid = false; 
-    }
-
-    if(inst.op == OpCode::SW) {
-        if(RAT[inst.src2] == -1) {
-            newRSEntry.src2_value = ARF[inst.src2];
-            newRSEntry.src2_ready = true;
         }
         else {
-            newRSEntry.src2_tag = RAT[inst.src2];
-            newRSEntry.src2_ready = false;
+            newRSEntry.src1_valid = false; 
+        }
+
+        if(isBranch(inst)) {
+            newROBEntry.branch_pc = inst.pc;
+            newROBEntry.predicted_taken = inst.predicted_taken;
+            newRSEntry.target_pc = inst.imm; // for branch instructions, we will use the immediate field to store the target PC for easier access during execution
+        }
+
+        if(inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI) {
+            newRSEntry.src2_value = inst.imm;
+            newRSEntry.src2_ready = true;
+        }
+        else if(inst.src2 != -1) { 
+            // if there is a second source register
+            if(RAT[inst.src2] == -1) { 
+                // if the source register is not renamed, it means it is ready in ARF
+                newRSEntry.src2_value = ARF[inst.src2];
+                newRSEntry.src2_ready = true;
+            }
+            else { 
+                // if the source register is renamed, we need to check the ROB to see if it is ready
+                int rob_id = RAT[inst.src2];
+                if(ROB[rob_id].readybit) {
+                    newRSEntry.src2_value = ROB[rob_id].reg_value;
+                    newRSEntry.src2_ready = true;
+                }
+                else {
+                    newRSEntry.src2_tag = rob_id; 
+                    newRSEntry.src2_ready = false;
+                }
+            }
+        }
+        else {
+            newRSEntry.src2_valid = false; 
         }
     }
+
+    if (inst.op == OpCode::LW || inst.op == OpCode::SW) {
+        newRSEntry.src2_value = inst.imm; // offset/address
+        newRSEntry.src2_ready = true;
+    }
+
+    UnitType unit = getUnitType(inst);
+    ExecutionUnit* target_unit = findExecutionUnitByType(units, unit);
+    if (target_unit == nullptr) {
+        return;
+    }
+    if(inst.op != OpCode::J){
+        bool rs_has_space = false;
+        for (auto& slot : target_unit->RS[unit]) {
+            if (!slot.busy) { rs_has_space = true; break; }
+        }
+        if (!rs_has_space) return; }// stall if no RS slot available in target unit}}
+
+
 
     if (inst.dest != -1 && inst.dest != 0 &&
         inst.op != OpCode::SW &&
-        !isBranch(inst)) {
+        !isBranch(inst) && inst.op != OpCode::J) { // if there is a destination register and it's not x0 and the instruction is not a store or branch or jump
 
         RAT[inst.dest] = ROB.size(); // rename the destination register to the new ROB entry
     }
 
-    const bool dispatched = target_unit->addToRS(
-        inst,
-        newRSEntry.dest_rob_id,
-        newRSEntry.src1_value,
-        newRSEntry.src1_ready,
-        newRSEntry.src2_value,
-        newRSEntry.src2_ready
-    );
-    if (!dispatched) {
-        return; // selected unit RS is full, stall decode
-    }
-
     fetch_buffer.erase(fetch_buffer.begin()); // remove the instruction from fetch buffer
     ROB.push_back(newROBEntry); // add the instruction to the ROB
+
+    if (inst.op == OpCode::J) {
+        ROB.back().readybit = true;  // J has no data result, always ready to commit
+    }
+
+    if (inst.op != OpCode::J) {
+        target_unit->addToRS(
+            inst,
+            newRSEntry.dest_rob_id,
+            newRSEntry.src1_value,
+            newRSEntry.src1_ready,
+            newRSEntry.src1_tag,
+            newRSEntry.src2_value,
+            newRSEntry.src2_ready,
+            newRSEntry.src2_tag
+        );
+    }
 };
 
-void Processor::stageExecuteAndBroadcast() {};
+ExecutionUnit* Processor::findExecutionUnitByType(std::vector<ExecutionUnit>& units, UnitType type) {
+    for (auto& unit : units) {
+        if (unit.name == type) {
+            return &unit;
+        }
+    }
+    return nullptr;
+}
 
-void Processor::stageCommit() {};
+void Processor::stageExecuteAndBroadcast() {
+
+    cdb.clear(); // clear CDB at the beginning of the execute stage
+
+    // finding an instruction that has both source values ready in the RS of 
+    //each unit and issuing it to the pipeline of the corresponding unit. 
+    //We will issue at most one instruction per unit per cycle, and we will prioritize the oldest instruction (the one with the lowest ROB tag) among the ready instructions in each unit
+    for(auto& unit : units) {
+        int idx = unit.selectOldestReadyInstruction(unit.name);
+        if(idx != -1) {
+            if(!unit.Pipeline.empty() && !unit.Pipeline.back().has_value()){
+                unit.issueToPipeline(unit.RS[unit.name][idx]);
+                unit.removeFromRS(idx, unit.name);
+            }
+        }
+    }
+
+    for(auto& unit : units) {
+        unit.executeCycle(cdb);
+    }
+
+    // Broadcasting results on the CDB and updating the ROB, RS and the pipeline of each unit accordingly. 
+    // If there is an exception broadcast, set the exception bit in the processor.
+    for(const Result& res : cdb.getResults()) {
+        if(res.tag < ROB.size()) {
+            ROB[res.tag].readybit = true;
+            ROB[res.tag].reg_value = res.value;
+            if (res.has_exceptions) {
+                exception = true;
+                //cout << "helooooooooooooooooo" << "\n";
+            }
+        }
+    }
+
+    for(const Result& res : cdb.getResults()) {
+        if(res.tag < ROB.size()) {
+            ROB[res.tag].readybit = true;
+            ROB[res.tag].reg_value = res.value;
+            if (res.is_branch) {                             
+                ROB[res.tag].branch_taken = res.taken;     
+                ROB[res.tag].branch_target = res.target_pc;   
+            }
+            if (res.has_exceptions) exception = true;
+        }
+    }
+
+    for(auto& unit : units) {
+        unit.captureFromCDB(cdb);
+    }
+};
+
+void Processor::stageCommit() {
+    if(ROB.empty()) return; // nothing to commit
+
+    /*std::cerr << "[COMMIT] ROB size=" << ROB.size() 
+              << " head.readybit=" << ROB[0].readybit
+              << " head.is_branch=" << ROB[0].is_branch
+              << " head.branch_taken=" << ROB[0].branch_taken
+              << " head.predicted_taken=" << ROB[0].predicted_taken
+              << " head.inst_pc=" << ROB[0].inst_pc
+              << " pc=" << pc << "\n";*/
+
+    if(exception) {
+        pc = ROB[0].inst_pc; // set PC to the instruction that caused the exception
+        ROB.clear();
+        fetch_buffer.clear();
+        for(auto& unit : units) {
+            for(auto& [u, slots] : unit.RS) {
+                for(auto& slot : slots) {
+                    slot.busy = false;
+                }
+            }
+            for (auto& stage : unit.Pipeline) stage = std::nullopt;
+        }
+        
+        std::fill(RAT.begin(), RAT.end(), -1);
+        exception = false;
+        return;
+    }
+
+    ROBEntry& head = ROB[0];
+    // we commit in in-order, so we only check the head of the ROB for commit. 
+    // If the head is not ready, we cannot commit and we stall the commit stage
+    if(!head.readybit) {
+        return; // head of ROB is not ready to commit
+    }
+
+    /*std::cerr << "COMMIT_HEAD: pc=" << ROB[0].inst_pc 
+              << " ready=" << ROB[0].readybit
+              << " is_branch=" << ROB[0].is_branch
+              << " branch_taken=" << ROB[0].branch_taken
+              << " predicted=" << ROB[0].predicted_taken
+              << " branch_target=" << ROB[0].branch_target
+              << " processor_pc=" << pc << "\n";*/
+
+    if(head.is_branch) { // if the instruction at the head of the ROB is a branch (but not a jump since jump is unconditional and doesn't require branch prediction)
+        bool was_correct = (head.branch_taken == head.predicted_taken);
+        bp.update(head.branch_pc, head.branch_target, head.branch_taken, was_correct);
+
+        if (!was_correct) {
+            pc = head.branch_taken ? head.branch_target : (head.branch_pc + 1);
+            ROB.clear();
+            fetch_buffer.clear();
+            for(auto& unit : units) {
+                for(auto& [u, slots] : unit.RS)
+                    for(auto& slot : slots) slot.busy = false;
+                for(auto& stage : unit.Pipeline) stage = std::nullopt;
+            }
+            std::fill(RAT.begin(), RAT.end(), -1);
+            return; // don't continue commit processing this cycle
+        }
+        
+    }
+
+    
+    int arch_reg_id = head.arch_reg_id;
+    int value = head.reg_value;
+
+    if (arch_reg_id > 0 && arch_reg_id < (int)ARF.size()) {
+        ARF[arch_reg_id] = head.reg_value;
+        // Only free RAT if this ROB entry is still the latest writer
+        if (RAT[arch_reg_id] == 0) { 
+            RAT[arch_reg_id] = -1;
+        }
+    }
+
+    // branch update
+
+    ROB.erase(ROB.begin()); // remove the head of the ROB
+    //now need to decrement all ROB tags in RAT and RS by 1 since we removed the head of the ROB
+
+
+    for(auto& rat_entry : RAT) {
+        if(rat_entry > 0) {
+            rat_entry--; // decrement all ROB tags in RAT by 1 since we removed the head of the ROB
+        }
+    }
+
+    for(auto& unit : units) {
+        for(auto& [u, slots] : unit.RS) {
+            for(auto& slot : slots) {
+                if(slot.busy) {
+                    if(slot.src1_tag > 0) slot.src1_tag--; // decrement source tags in RS by 1
+                    if(slot.src2_tag > 0) slot.src2_tag--;
+                    if(slot.dest_rob_id > 0) slot.dest_rob_id--; // decrement dest tag in RS by 1
+                }
+            }
+        }
+        for(auto& stage : unit.Pipeline) {
+            if(stage.has_value()) {
+                if(stage->tag > 0) stage->tag--; // decrement tags in pipeline by 1
+            }
+        }
+    }
+};
 
 bool Processor::step() {
     clock_cycle++;
-    stageCommit();
     stageExecuteAndBroadcast();
+    stageCommit();
     stageDecode();
     stageFetch();
     // halt when pipeline is drained and no more instructions
