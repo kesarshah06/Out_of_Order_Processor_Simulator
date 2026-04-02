@@ -1,31 +1,56 @@
 #pragma once
-#include <iostream>
-#include <vector>
-#include <string>
+#include <deque>
 #include "Basics.h"
+#include "ExecutionUnit.h"
+#include "Processor.h"
+
+struct LSQEntry {
+    OpCode op;
+    int rob_tag;
+
+    // Address computation
+    bool address_ready = false;
+    int  address_value = 0;
+    int  base_reg_tag  = -1;   // RAT tag for base register (if not ready)
+    bool base_ready    = false;
+    int  base_reg_value = 0;   // value of base register (if ready)
+    int  offset        = 0;    // immediate offset
+
+    // Store data (SW only)
+    bool data_ready    = false;
+    int  data_value    = 0;
+    int  data_tag      = -1;   // RAT tag for store data (if not ready)
+
+    bool executed      = false; // address computed in executeLSQCycle
+    bool memory_done  = false; // has completed memory access 
+};
 
 class LoadStoreQueue {
+    LoadStoreQueue(const ProcessorConfig& cfg);
 public:
-    // LSQ reservation station
+    std::deque<LSQEntry> entries;
     int latency;
-    
-    bool has_result = false; // result flag
-    bool has_exception = false; // exception flag
-    int store_data = 0;
-    //dependency handling
-    void capture(int tag, int val);
-    void captureFromCDB(const CommonDataBus& cdb);
-    bool isReady(int index) const;
-    //core cycle
-    void executeCycle(std::vector<int>& Memory);
-    //queue helpers
-    void addToLSQ(const Instruction& instr, int rob_tag);
+    std::vector<RSEntry> RS_LSQ;
+    int rs_size;
+
+    // Dependency capture
+    void capture_LSQ(Result res);
+    void captureFromCDB_LSQ(const CommonDataBus& cdb);
+
+    // Core cycle — only head can execute if address ready
+    void executeLSQCycle(CommonDataBus& cdb);
+
+    // Called by ROB at commit for stores
+    void commitStore(std::vector<int>& Memory);
+
+    // Queue management
+    bool addToLSQ(OpCode op, int rob_tag,
+        int base_val, bool base_ready, int base_tag,
+        int offset,
+        int data_val, bool data_ready, int data_tag);
     bool hasFreeEntry() const;
     bool isEmpty() const;
-    int getHeadIndex() const;
-    void popHead();
-    //execution helpers
-    void executeLoad(int index, std::vector<int>& Memory, CommonDataBus& cdb);
-    void executeStore(int index);
-    
+
+    //memory stage
+    void processMemoryCycle(std::vector<int>& Memory, CommonDataBus& cdb);
 };

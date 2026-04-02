@@ -108,9 +108,6 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
         Pipeline[i] = Pipeline[i + 1];
     }
     Pipeline.back() = std::nullopt;
-    if (Pipeline[0].has_value()) {
-        produceResult(cdb, Pipeline[0].value());
-    }
 }
 
 void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
@@ -142,7 +139,7 @@ bool ExecutionUnit::isPipelineEmpty() const {
     return true;
 }
 //std::unordered_map<UnitType, std::vector<RSEntry>> RS;
-bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, bool src1_ready,int src2_val, bool src2_ready) {
+bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, bool src1_ready,int src1_tag,int src2_val, bool src2_ready, int src2_tag) {
     UnitType unit = getUnitType(instr);
     auto& slots = RS[unit];
 
@@ -155,6 +152,8 @@ bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, 
             slot.src1_ready  = src1_ready;
             slot.src2_value  = src2_val;
             slot.src2_ready  = src2_ready;
+            slot.src1_tag    = src1_tag;
+            slot.src2_tag    = src2_tag;
             return true;
         }
     }
@@ -240,10 +239,18 @@ void ExecutionUnit::produceResult(CommonDataBus& cdb, const PipelineStage& stage
             cdb.addResult(Result{tag, false, stage.r1 / stage.r2, false, 0, false});
             break;
         }
-        case OpCode::LW:
+        case OpCode::LW: {
+            int addr = stage.r1 + stage.r2;
+            if (addr < 0 || addr >= (int)config.mem_size) {
+                broadcastException();
+                break;
+            }
+            cdb.addResult(Result{tag, false, addr, false, 0, false});
+            break;
+        }
         case OpCode::SW: {
             int addr = stage.r1 + stage.r2;
-            if (addr < 0 || addr >= 1024) {
+            if (addr < 0 || addr >= (int)config.mem_size) {
                 broadcastException();
                 break;
             }
