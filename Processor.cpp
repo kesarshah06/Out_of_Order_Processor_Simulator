@@ -407,7 +407,7 @@ void Processor::stageCommit() {
         }
         
         std::fill(RAT.begin(), RAT.end(), -1);
-        exception = false;
+        //exception = false;
         return;
     }
 

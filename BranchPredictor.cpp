@@ -1,14 +1,10 @@
 #include "BranchPredictor.h"
 
 bool BranchPredictor::predict(int current_pc, int imm, OpCode op) {
-    if (op == OpCode::BEQ || op == OpCode::BNE || op == OpCode::BLT || op == OpCode::BLE) {
-        if (state.find(current_pc) != state.end() && state.at(current_pc) >= 2) {
-            return true;
-        }else {
-            return false;
-        }
+    if (state.find(current_pc) == state.end()) {
+        state[current_pc] = 0; 
     }
-    return false; // default to not taken for non-branch instructions, though ideally this function should only be called for branches
+    return state[current_pc] < 2; 
 }
 
 void BranchPredictor::update(int pc, int actual_target, bool taken, bool was_correct) {
