@@ -2,7 +2,6 @@
 #include <deque>
 #include "Basics.h"
 #include "ExecutionUnit.h"
-#include "Processor.h"
 
 struct LSQEntry {
     OpCode op;
@@ -26,11 +25,10 @@ struct LSQEntry {
 };
 
 class LoadStoreQueue {
-    LoadStoreQueue(const ProcessorConfig& cfg);
 public:
+    LoadStoreQueue(const ProcessorConfig& cfg);
     std::deque<LSQEntry> entries;
     int latency;
-    std::vector<RSEntry> RS_LSQ;
     int rs_size;
 
     // Dependency capture
@@ -38,7 +36,7 @@ public:
     void captureFromCDB_LSQ(const CommonDataBus& cdb);
 
     // Core cycle — only head can execute if address ready
-    void executeLSQCycle(CommonDataBus& cdb);
+    void executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memory);
 
     // Called by ROB at commit for stores
     void commitStore(std::vector<int>& Memory);
@@ -50,7 +48,6 @@ public:
         int data_val, bool data_ready, int data_tag);
     bool hasFreeEntry() const;
     bool isEmpty() const;
-
-    //memory stage
-    void processMemoryCycle(std::vector<int>& Memory, CommonDataBus& cdb);
+    void decrementTags(); // decrement tags in LSQ entries at commit when head is removed
+    void flush(); // flush the LSQ 
 };

@@ -8,8 +8,6 @@
 #include "BranchPredictor.h"
 #include "LoadStoreQueue.h"
 
-class LoadStoreQueue;
-
 class Processor {
 public:
     int pc;
@@ -37,17 +35,16 @@ public:
     std::vector<ExecutionUnit> units;
     std::unordered_map<std::string, int> label_to_pc;
     std::unordered_map<std::string, int> label_to_mem;
-    LoadStoreQueue* lsq;
     BranchPredictor bp;
 
     std::vector<Instruction> fetch_buffer;
 
     std::vector<ROBEntry> ROB;
     std::unordered_map<UnitType, std::vector<RSEntry>> RS;
-
+    LoadStoreQueue lsq;
+    Processor(ProcessorConfig& config);
     CommonDataBus cdb;
 
-    Processor(ProcessorConfig& config);
 
     void loadProgram(const std::string& filename);
 

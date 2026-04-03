@@ -3,6 +3,7 @@
 #include "BranchPredictor.h"
 #include "helpers.h"
 #include <iostream>
+#include <cstdint>
 #include <stdexcept>
 using namespace std;
 
@@ -105,12 +106,20 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
         return;
     }
     if (Pipeline[0].has_value()) {
-        produceResult(cdb, Pipeline[0].value());
+        //std::cerr << "  [PRODUCE] unit pipeline firing tag=" << Pipeline[0]->tag << "\n";
+        if (Pipeline[0].has_value()) {
+            /*std::cerr << "  [PRODUCE] tag=" << Pipeline[0]->tag 
+                    << " op=" << (int)Pipeline[0]->op
+                    << " r1=" << Pipeline[0]->r1
+                    << " r2=" << Pipeline[0]->r2 << "\n";*/
+            produceResult(cdb, Pipeline[0].value());
+        }
     }
     for (size_t i = 0; i + 1 < Pipeline.size(); ++i) {
         Pipeline[i] = Pipeline[i + 1];
     }
     Pipeline.back() = std::nullopt;
+
 }
 
 void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
@@ -152,6 +161,7 @@ bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, 
 
     for (auto& slot : slots) {
         if (!slot.busy) {
+             //std::cerr << "  [ADDTORS] unit=" << (int)unit << " op=" << (int)instr.op << " tag=" << rob_tag << "\n";
             slot.busy        = true;
             slot.op          = instr.op;
             slot.dest_rob_id = rob_tag;
@@ -191,6 +201,7 @@ void ExecutionUnit::removeFromRS(size_t index, UnitType unit) {
     auto& rs_entries = RS[unit];
     if ( index < rs_entries.size()) {
         rs_entries[index].busy = false; // mark the slot as free
+        //std::cerr << "  [REMOVERS] unit=" << (int)unit << " tag=" << rs_entries[index].dest_rob_id << "\n";
     }
 }
 
