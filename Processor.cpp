@@ -2,6 +2,7 @@
 #include "helpers.h"
 using namespace std;
 
+
 Processor::Processor(ProcessorConfig& config) : lsq(config) {
     pc = 0;
     clock_cycle = 0;
@@ -395,12 +396,6 @@ void Processor::stageExecuteAndBroadcast() {
 
     cdb.clear(); // clear CDB at the beginning of the execute stage
 
-    for (auto& unit : units) {
-        if (unit.name == UnitType::LOADSTORE) continue;
-        unit.executeCycle(cdb);   // calls advancePipeline → produceResult → cdb
-    }
-    lsq.executeLSQCycle(cdb, Memory);
-
     // finding an instruction that has both source values ready in the RS of 
     // each unit and issuing it to the pipeline of the corresponding unit. 
     // We issue at most one instruction per unit per cycle, prioritising the oldest (lowest ROB tag).
@@ -408,12 +403,18 @@ void Processor::stageExecuteAndBroadcast() {
         if (unit.name == UnitType::LOADSTORE) continue;
         int idx = unit.selectOldestReadyInstruction(unit.name);
         if(idx != -1) {
-            if(!unit.Pipeline.empty() && !unit.Pipeline.back().has_value()){
+            if(!unit.Pipeline.empty() && !unit.Pipeline[0].has_value()){
                 unit.issueToPipeline(unit.RS[unit.name][idx]);
                 unit.removeFromRS(idx, unit.name);
             }
         }
     }
+
+    for (auto& unit : units) {
+        if (unit.name == UnitType::LOADSTORE) continue;
+        unit.executeCycle(cdb);   // calls advancePipeline → produceResult → cdb
+    }
+    lsq.executeLSQCycle(cdb, Memory);
 
     // 1. Update ROB from CDB results first
     bool exception_this_cycle = false;
@@ -426,7 +427,8 @@ void Processor::stageExecuteAndBroadcast() {
                 ROB[res.tag].branch_target = res.target_pc;
             }
             if (res.has_exceptions) {
-                exception = true;
+                //exception = true;
+                ROB[res.tag].has_exception = true;
                 exception_this_cycle = true;
             }
         }
@@ -445,99 +447,72 @@ void Processor::stageExecuteAndBroadcast() {
         unit.captureFromCDB(cdb);
     }
 };
-
 void Processor::stageCommit() {
-    if(ROB.empty()) return; // nothing to commit
+    if(ROB.empty()) return;
 
-    if(exception) {
-        pc = ROB[0].inst_pc; // set PC to the instruction that caused the exception
+    ROBEntry& head = ROB[0];
+    
+    if(!head.readybit) return;
+
+    // Check exception at commit (in-order, correct)
+    if(head.has_exception) {
+        exception = true;
+        pc = head.inst_pc;
         ROB.clear();
         lsq.flush();
         fetch_buffer.clear();
         for(auto& unit : units) {
-            for(auto& [u, slots] : unit.RS) {
-                for(auto& slot : slots) {
-                    slot.busy = false;
-                }
-            }
-            for (auto& stage : unit.Pipeline) stage = std::nullopt;
+            for(auto& [u, slots] : unit.RS)
+                for(auto& slot : slots) slot.busy = false;
+            for(auto& stage : unit.Pipeline) stage = std::nullopt;
         }
-        
         std::fill(RAT.begin(), RAT.end(), -1);
-        //exception = false;
         return;
     }
-    ROBEntry& head = ROB[0];
-    if(!head.readybit) {
-        return; // head of ROB is not ready to commit
-    }
 
-    if(head.is_branch) { // if the instruction at the head of the ROB is a branch (but not a jump since jump is unconditional and doesn't require branch prediction)
+    if(head.is_branch) {
         bool was_correct = (head.branch_taken == head.predicted_taken);
         bp.update(head.branch_pc, head.branch_target, head.branch_taken, was_correct);
-
-        if (!was_correct) {
+        if(!was_correct) {
             pc = head.branch_taken ? head.branch_target : (head.branch_pc + 1);
-            ROB.clear();
-            lsq.flush();
-            fetch_buffer.clear();
+            ROB.clear(); lsq.flush(); fetch_buffer.clear();
             for(auto& unit : units) {
                 for(auto& [u, slots] : unit.RS)
                     for(auto& slot : slots) slot.busy = false;
                 for(auto& stage : unit.Pipeline) stage = std::nullopt;
             }
             std::fill(RAT.begin(), RAT.end(), -1);
-            return; // don't continue commit processing this cycle
+            return;
         }
-        
     }
 
-    if (head.inst_pc >= 0 && head.inst_pc < (int)inst_memory.size() &&
-        inst_memory[head.inst_pc].op == OpCode::SW) {
-        lsq.commitStore(Memory); 
+    if(head.inst_pc >= 0 && head.inst_pc < (int)inst_memory.size() &&
+       inst_memory[head.inst_pc].op == OpCode::SW) {
+        lsq.commitStore(Memory);
     }
-    
+
     int arch_reg_id = head.arch_reg_id;
-    int value = head.reg_value;
-
-    if (arch_reg_id > 0 && arch_reg_id < (int)ARF.size()) {
+    if(arch_reg_id > 0 && arch_reg_id < (int)ARF.size()) {
         ARF[arch_reg_id] = head.reg_value;
-        // Only free RAT if this ROB entry is still the latest writer
-        if (RAT[arch_reg_id] == 0) { 
-            RAT[arch_reg_id] = -1;
-        }
+        if(RAT[arch_reg_id] == 0) RAT[arch_reg_id] = -1;
     }
 
-    // branch update
-
-    ROB.erase(ROB.begin()); // remove the head of the ROB
-    //now need to decrement all ROB tags in RAT and RS by 1 since we removed the head of the ROB
-
+    ROB.erase(ROB.begin());
     lsq.decrementTags();
-    for(auto& rat_entry : RAT) {
-        if(rat_entry > 0) {
-            rat_entry--; // decrement all ROB tags in RAT by 1 since we removed the head of the ROB
-        }
-    }
+    for(auto& rat_entry : RAT)
+        if(rat_entry > 0) rat_entry--;
 
     for(auto& unit : units) {
-        for(auto& [u, slots] : unit.RS) {
-            for(auto& slot : slots) {
-                if(slot.busy) {
-                    if(slot.src1_tag > 0) slot.src1_tag--; // decrement source tags in RS by 1
-                    if(slot.src2_tag > 0) slot.src2_tag--;
-                    if(slot.dest_rob_id > 0) slot.dest_rob_id--; // decrement dest tag in RS by 1
-                }
+        for(auto& [u, slots] : unit.RS)
+            for(auto& slot : slots) if(slot.busy) {
+                if(slot.src1_tag > 0) slot.src1_tag--;
+                if(slot.src2_tag > 0) slot.src2_tag--;
+                if(slot.dest_rob_id > 0) slot.dest_rob_id--;
             }
-        }
-        for(auto& stage : unit.Pipeline) {
-            if(stage.has_value()) {
-                if(stage->tag > 0) stage->tag--; // decrement tags in pipeline by 1
-            }
-        }
+        for(auto& stage : unit.Pipeline)
+            if(stage.has_value() && stage->tag > 0) stage->tag--;
     }
-};
-
+}
 bool Processor::step() {
     clock_cycle++;
     stageFetch();

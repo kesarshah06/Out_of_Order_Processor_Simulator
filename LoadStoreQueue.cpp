@@ -25,7 +25,15 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         if (!head.base_ready) return; // base reg not resolved yet
         head.address_value = head.base_reg_value + head.offset;
         head.executed = true;
+        //head.cycles_remaining = latency-1; // start counting latency from next cycle
+        //return;
+
     }
+
+    //if(head.cycles_remaining > 0) {
+        //head.cycles_remaining--;
+       // return; // still waiting for memory access to complete
+     //}
 
     //loads can read memory and broadcast immediately
     if (head.op == OpCode::LW) {

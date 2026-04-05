@@ -102,24 +102,18 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
 }
 
 void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
-    if (Pipeline.empty()) {
-        return;
-    }
+    if (Pipeline.empty()) return;
+
+    // Broadcast from front
     if (Pipeline[0].has_value()) {
-        //std::cerr << "  [PRODUCE] unit pipeline firing tag=" << Pipeline[0]->tag << "\n";
-        if (Pipeline[0].has_value()) {
-            /*std::cerr << "  [PRODUCE] tag=" << Pipeline[0]->tag 
-                    << " op=" << (int)Pipeline[0]->op
-                    << " r1=" << Pipeline[0]->r1
-                    << " r2=" << Pipeline[0]->r2 << "\n";*/
-            produceResult(cdb, Pipeline[0].value());
-        }
+        produceResult(cdb, Pipeline[0].value());
     }
+
+    // Shift [1..back-1] → [0..back-2], leave back() alone
     for (size_t i = 0; i + 1 < Pipeline.size(); ++i) {
         Pipeline[i] = Pipeline[i + 1];
     }
     Pipeline.back() = std::nullopt;
-
 }
 
 void ExecutionUnit::issueToPipeline(const RSEntry& entry) {

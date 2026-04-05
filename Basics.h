@@ -49,6 +49,7 @@ struct ROBEntry {
     int branch_target;
     int branch_pc = -1;
     bool predicted_taken = false;
+    bool has_exception = false;
 };
 
 struct RSEntry {
