@@ -412,7 +412,8 @@ void Processor::stageExecuteAndBroadcast() {
         if (unit.name == UnitType::LOADSTORE) continue;
         int idx = unit.selectOldestReadyInstruction(unit.name);
         if(idx != -1) {
-            if(!unit.Pipeline.empty() && unit.Pipeline.back() == std::nullopt) { 
+            if(!unit.Pipeline.empty() && unit.Pipeline.back() == std::nullopt && !unit.RS[unit.name][idx].in_pipeline) { // if pipeline is not busy and the instruction is not already in pipeline
+                unit.RS[unit.name][idx].in_pipeline = true; // mark the instruction as in pipeline to prevent re-issuing
                 unit.issueToPipeline(unit.RS[unit.name][idx]);
                 //unit.removeFromRS(idx, unit.name);
             }

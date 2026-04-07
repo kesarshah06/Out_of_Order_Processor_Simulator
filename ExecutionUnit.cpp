@@ -122,8 +122,10 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
     if (completing.has_value()) {
         produceResult(cdb, completing.value());
         //make the slot for this stage busy = false in RS so that it can be removed from RS in the next cycle
+        completing->busy = false;
         UnitType unit = getUnitTypeFromOp(completing->op);
         removeFromRSByTag(completing->tag, unit);
+        
     }
 }
 
@@ -156,11 +158,23 @@ UnitType ExecutionUnit::getUnitTypeFromOp(OpCode op) const {
 
 void ExecutionUnit::removeFromRSByTag(int tag, UnitType unit) {
     auto& rs_entries = RS[unit];
+    int idx = -1;
     for (auto& entry : rs_entries) {
         if (entry.busy && entry.dest_rob_id == tag) {
-            entry.busy = false; // mark the slot as free
-            //std::cerr << "  [REMOVEBYTAG] unit=" << (int)unit << " tag=" << entry.dest_rob_id << "\n";
+            idx = &entry - &rs_entries[0]; // calculate index
+            break;
         }
+    }
+    if (idx != -1) {
+        for(int i=idx; i<rs_entries.size(); i++) {
+            if(i+1 < rs_entries.size()) {
+                rs_entries[i] = rs_entries[i+1]; // shift left to fill the gap
+            } else {
+                rs_entries[i].busy = false; // last entry is now free
+                rs_entries[i].in_pipeline = false; // reset in_pipeline flag for the freed slot
+            }
+        }
+
     }
 }
 
@@ -226,7 +240,7 @@ int ExecutionUnit::selectOldestReadyInstruction(UnitType unit) const {
     int oldest_index = -1;
     int lowest_rob_tag = INT32_MAX;
     for (size_t i = 0; i < rs_entries.size(); ++i) {
-        if (!rs_entries[i].busy) {
+        if (!rs_entries[i].busy || rs_entries[i].in_pipeline) {
             continue;
         }
         if (rs_entries[i].src1_ready && rs_entries[i].src2_ready) {
