@@ -85,10 +85,12 @@ void ExecutionUnit::captureResult(const Result& res) {
             if (!slot.src1_ready && slot.src1_tag == res.tag) {
                 slot.src1_value = res.value;
                 slot.src1_ready = true;
+                //slot.just_woke_up = true;
             }
             if (!slot.src2_ready && slot.src2_tag == res.tag) {
                 slot.src2_value = res.value;
                 slot.src2_ready = true;
+                //slot.just_woke_up = true;
             }
         }
     }
@@ -102,6 +104,7 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
 }
 
 void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
+<<<<<<< Updated upstream
     if (Pipeline.empty()) return;
 
     // Broadcast from front
@@ -114,10 +117,32 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
         Pipeline[i] = Pipeline[i + 1];
     }
     Pipeline.back() = std::nullopt;
+=======
+    // Shift first, THEN broadcast what fell off the front
+    // Pipeline[0] = oldest (completing), Pipeline[back] = newest (just entered)
+    
+    // Check if front stage is completing THIS cycle
+    std::optional<PipelineStage> completing;
+    if(Pipeline.size() > 1) completing = Pipeline[1];
+    else completing = Pipeline[0]; //set here
+    
+    // Shift everything left
+    for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
+        Pipeline[i] = Pipeline[i + 1];
+    }
+    Pipeline.back() = std::nullopt; // new empty stage at the back
+    
+    // Now broadcast the one that just completed
+    if (completing.has_value()) {
+        produceResult(cdb, completing.value());
+        //make the slot for this stage busy = false in RS so that it can be removed from RS in the next cycle
+        
+    }
+>>>>>>> Stashed changes
 }
 
 void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
-    if (Pipeline.empty() || Pipeline.back().has_value()) {
+    if(Pipeline.back() != std::nullopt) {
         return;
     }
     if (!entry.src1_ready || !entry.src2_ready) {
@@ -155,7 +180,7 @@ bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, 
 
     for (auto& slot : slots) {
         if (!slot.busy) {
-             //std::cerr << "  [ADDTORS] unit=" << (int)unit << " op=" << (int)instr.op << " tag=" << rob_tag << "\n";
+            //std::cout << "  [ADDTORS] unit=" << (int)unit << " op=" << (int)instr.op << " tag=" << rob_tag << "\n";
             slot.busy        = true;
             slot.op          = instr.op;
             slot.dest_rob_id = rob_tag;

@@ -29,8 +29,6 @@ struct Result {
     bool taken;       // valid if branch
     int target_pc;    // valid if branch
     bool has_exceptions = false; // flag for exception
-    bool is_store = false; // flag to indicate if this result is for a store instruction
-    int store_value = 0; // value to be stored for store instructions
 };
 
 class CommonDataBus {
@@ -51,6 +49,7 @@ public:
     int latency;
     ProcessorConfig config;
     std::unordered_map<UnitType, std::vector<RSEntry>> RS;
+    //std::unordered_map<UnitType, int> latencies;
 
     // dependency handling
     void captureResult(const Result& res);
@@ -67,7 +66,9 @@ public:
     bool addToRS(const Instruction& instr, int rob_tag,int src1_val, bool src1_ready,int src1_tag, int src2_val, bool src2_ready, int src2_tag);
     int selectOldestReadyInstruction(UnitType unit) const;
     void removeFromRS(size_t index, UnitType unit);
+    void removeFromRSByTag(int tag);
     //execution
     void produceResult(CommonDataBus& cdb, const PipelineStage& stage);
+    
 };
 
