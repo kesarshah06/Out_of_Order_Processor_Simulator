@@ -25,15 +25,15 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         if (!head.base_ready) return; // base reg not resolved yet
         head.address_value = head.base_reg_value + head.offset;
         head.executed = true;
-        //head.cycles_remaining = latency-1; // start counting latency from next cycle
+        head.cycles_remaining = latency-2; // start counting latency from next cycle
         //return;
 
     }
 
-    //if(head.cycles_remaining > 0) {
-        //head.cycles_remaining--;
-       // return; // still waiting for memory access to complete
-     //}
+    if(head.cycles_remaining > 0) {
+        head.cycles_remaining--;
+        return; // still waiting for memory access to complete
+     }
 
     //loads can read memory and broadcast immediately
     if (head.op == OpCode::LW) {
@@ -118,4 +118,22 @@ void LoadStoreQueue::decrementTags() {
 
 void LoadStoreQueue::flush() {
     entries.clear();
+}
+
+void LoadStoreQueue::debugPrint() {
+    for (auto& e : entries) {
+        std::cout << "[rob=" << e.rob_tag
+                  << (e.op == OpCode::LW ? " LW" : " SW");
+        if (e.base_ready) std::cout << " base=" << e.base_reg_value;
+        else              std::cout << " base=ROB[" << e.base_reg_tag << "]";
+        std::cout << "+off=" << e.offset;
+        if (e.op == OpCode::SW) {
+            if (e.data_ready) std::cout << " data=" << e.data_value;
+            else              std::cout << " data=ROB[" << e.data_tag << "]";
+        }
+        if (e.executed)    std::cout << " addr=" << e.address_value;
+        if (e.memory_done) std::cout << " DONE";
+        std::cout << "] ";
+    }
+    std::cout << "\n";
 }

@@ -55,6 +55,7 @@ struct ROBEntry {
 struct RSEntry {
     // value, tag, ready ... for both operands
     // other fields as required
+    bool in_pipeline = false;
     int src1_value;
     int src2_value;
     int src1_tag;
@@ -67,5 +68,6 @@ struct RSEntry {
     int dest_rob_id;
     bool busy = false;
     int target_pc = 0;
+    //bool just_woke_up = false;
 };
 

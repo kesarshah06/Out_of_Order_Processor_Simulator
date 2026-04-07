@@ -370,6 +370,7 @@ void Processor::stageDecode() {
     }
 
     if (inst.op != OpCode::J) {
+        
         target_unit->addToRS(
             inst,
             newRSEntry.dest_rob_id,
@@ -394,7 +395,15 @@ ExecutionUnit* Processor::findExecutionUnitByType(std::vector<ExecutionUnit>& un
 
 void Processor::stageExecuteAndBroadcast() {
 
+
     cdb.clear(); // clear CDB at the beginning of the execute stage
+
+    for (auto& unit : units) {
+        if (unit.name == UnitType::LOADSTORE) continue;
+        unit.executeCycle(cdb);   // calls advancePipeline → produceResult → cdb
+    }
+    lsq.executeLSQCycle(cdb, Memory);
+    
 
     // finding an instruction that has both source values ready in the RS of 
     // each unit and issuing it to the pipeline of the corresponding unit. 
@@ -403,19 +412,30 @@ void Processor::stageExecuteAndBroadcast() {
         if (unit.name == UnitType::LOADSTORE) continue;
         int idx = unit.selectOldestReadyInstruction(unit.name);
         if(idx != -1) {
-            if(!unit.Pipeline.empty() && !unit.Pipeline[0].has_value()){
+            if(!unit.Pipeline.empty() && unit.Pipeline.back() == std::nullopt) { 
                 unit.issueToPipeline(unit.RS[unit.name][idx]);
-                unit.removeFromRS(idx, unit.name);
+                //unit.removeFromRS(idx, unit.name);
             }
         }
     }
-
-    for (auto& unit : units) {
-        if (unit.name == UnitType::LOADSTORE) continue;
-        unit.executeCycle(cdb);   // calls advancePipeline → produceResult → cdb
+/*
+    for(auto& unit : units) {
+        for(auto& [u, slots] : unit.RS) {
+            for(auto& entry : slots) {
+                if(entry.busy && entry.just_woke_up) {
+                    entry.just_woke_up = false;
+                }
+            }
+        }
     }
-    lsq.executeLSQCycle(cdb, Memory);
+        */
 
+    lsq.captureFromCDB_LSQ(cdb);
+    for(auto& unit : units) {
+        unit.captureFromCDB(cdb);
+        // After capturing from CDB, we can remove the completed instructions from the RS
+        
+    }
     // 1. Update ROB from CDB results first
     bool exception_this_cycle = false;
     for(const Result& res : cdb.getResults()) {
@@ -434,18 +454,9 @@ void Processor::stageExecuteAndBroadcast() {
         }
     }
 
-    // If exception detected, flush all pipelines now so they don't re-broadcast next cycle
-    if (exception_this_cycle) {
-        for (auto& unit : units) {
-            for (auto& stage : unit.Pipeline) stage = std::nullopt;
-        }
-    }
+    
 
     // 2. Forward CDB results to RS entries and LSQ so they can wake up next cycle
-    lsq.captureFromCDB_LSQ(cdb);
-    for(auto& unit : units) {
-        unit.captureFromCDB(cdb);
-    }
 };
 void Processor::stageCommit() {
     if(ROB.empty()) return;
@@ -457,15 +468,11 @@ void Processor::stageCommit() {
     // Check exception at commit (in-order, correct)
     if(head.has_exception) {
         exception = true;
-        pc = head.inst_pc;
+        pc = head.inst_pc-1;
         ROB.clear();
         lsq.flush();
         fetch_buffer.clear();
-        for(auto& unit : units) {
-            for(auto& [u, slots] : unit.RS)
-                for(auto& slot : slots) slot.busy = false;
-            for(auto& stage : unit.Pipeline) stage = std::nullopt;
-        }
+        
         std::fill(RAT.begin(), RAT.end(), -1);
         return;
     }
@@ -515,17 +522,23 @@ void Processor::stageCommit() {
 }
 bool Processor::step() {
     clock_cycle++;
-    stageFetch();
-    stageDecode();
-    stageExecuteAndBroadcast();
     stageCommit();
+    
+    stageExecuteAndBroadcast();
+    stageDecode();
+    stageFetch();
 
     // If an exception was handled this cycle (ROB flushed), stop simulation
-    if (exception && ROB.empty()) return false;
+    debugPrintCycle();
+
+    if(exception) {
+        return false;
+    }
 
     bool done = fetch_buffer.empty() && ROB.empty() &&
                 lsq.isEmpty() && pc >= (int)inst_memory.size();
     return !done;
+
 }
 
 void Processor::dumpArchitecturalState() {
@@ -546,4 +559,114 @@ void Processor::dumpArchitecturalState() {
         else
             std::cout << " ";
     }
+}
+void Processor::debugPrintCycle() {
+auto getOpName = [](OpCode op) -> std::string {
+switch(op) {
+case OpCode::ADD: return "ADD"; case OpCode::SUB: return "SUB";
+case OpCode::LW: return "LW"; case OpCode::SW: return "SW";
+case OpCode::BEQ: return "BEQ"; case OpCode::BNE: return "BNE";
+case OpCode::SLT: return "SLT"; case OpCode::J: return "J";
+case OpCode::ADDI:return "ADDI";case OpCode::MUL: return "MUL";
+case OpCode::DIV: return "DIV"; case OpCode::AND: return "AND";
+case OpCode::OR: return "OR"; case OpCode::XOR: return "XOR";
+default: return "OP_" + std::to_string((int)op);
+}
+};
+
+std::cout << "\n" << std::string(60, '=') << "\n";
+std::cout << " CYCLE: " << clock_cycle << " | PC: " << pc << " | Exception: " << (exception ? "YES" : "NO") << "\n";
+std::cout << std::string(60, '-') << "\n";
+
+// --- FETCH & DECODE ---
+std::cout << std::left << std::setw(12) << "[FETCH]" ;
+if (pc > 0 && pc <= (int)inst_memory.size()) {
+auto& last_fetch = inst_memory[pc-1];
+std::cout << "Fetched: [PC=" << last_fetch.pc << " " << getOpName(last_fetch.op) << "]";
+} else {
+std::cout << "Idle / Out of bounds";
+}
+std::cout << "\n";
+
+std::cout << std::left << std::setw(12) << "[BUFFER]";
+if (fetch_buffer.empty()) std::cout << "empty";
+else {
+for(auto& inst : fetch_buffer)
+std::cout << "[" << getOpName(inst.op) << " PC=" << inst.pc << "] ";
+}
+std::cout << "\n";
+
+// --- RAT ---
+std::cout << std::left << std::setw(12) << "[RAT]";
+bool renamed = false;
+for (int i = 0; i < (int)RAT.size(); i++) {
+if (RAT[i] != -1) {
+std::cout << "x" << i << "->ROB[" << RAT[i] << "] ";
+renamed = true;
+}
+}
+if (!renamed) std::cout << "All registers in ARF";
+std::cout << "\n";
+
+// --- ROB ---
+std::cout << std::left << std::setw(12) << "[ROB]";
+if (ROB.empty()) std::cout << "empty";
+else {
+for (int i = 0; i < (int)ROB.size(); i++) {
+std::cout << i << ":[" << (ROB[i].readybit ? "R" : "W")
+<< " p" << ROB[i].inst_pc << "->x" << ROB[i].arch_reg_id << "=" << ROB[i].reg_value << "] ";
+if(i == 4) { std::cout << "\n "; } // Wrap if long
+}
+}
+std::cout << "\n";
+
+// --- EXECUTION UNITS ---
+const char* unitNames[] = {"ADDER","MULT","DIV","BRANCH","LOGIC"};
+UnitType types[] = {UnitType::ADDER, UnitType::MULTIPLIER, UnitType::DIVIDER, UnitType::BRANCH, UnitType::LOGIC};
+for (int i = 0; i < 5; i++) {
+auto* unit = findExecutionUnitByType(units, types[i]);
+if (!unit) continue;
+
+auto& rs = unit->RS[types[i]];
+bool active = false;
+for (auto& s : rs) if (s.busy) active = true;
+for (auto& p : unit->Pipeline) if (p.has_value()) active = true;
+
+if (active) {
+std::cout << std::left << std::setw(12) << ("[" + std::string(unitNames[i]) + "]");
+// Show RS
+std::cout << "RS: ";
+for (auto& s : rs) {
+if (!s.busy) continue;
+std::cout << "{T" << s.dest_rob_id << " " << getOpName(s.op);
+std::cout << (s.src1_ready ? " v" : " t") << (s.src1_ready ? std::to_string(s.src1_value) : std::to_string(s.src1_tag));
+std::cout << (s.src2_ready ? " v" : " t") << (s.src2_ready ? std::to_string(s.src2_value) : std::to_string(s.src2_tag));
+std::cout << "} ";
+}
+// Show Pipe
+std::cout << " | Pipe: ";
+for (auto& stage : unit->Pipeline) {
+if (stage.has_value()) std::cout << "[T" << stage->tag << ":" << getOpName(stage->op) << "] ";
+else std::cout << "[--] ";
+}
+std::cout << "\n";
+}
+}
+
+// --- LSQ ---
+if (!lsq.isEmpty()) {
+std::cout << std::left << std::setw(12) << "[LSQ]";
+lsq.debugPrint();
+}
+
+// --- CDB ---
+std::cout << std::left << std::setw(12) << "[CDB]";
+auto& res = cdb.getResults();
+if (res.empty()) std::cout << "idle";
+else {
+for (auto& r : res) {
+std::cout << "Broadcast: [ROB " << r.tag << " = " << r.value << (r.has_exceptions ? " EXC!" : "") << "] ";
+}
+}
+std::cout << "\n" << std::string(60, '=') << "\n";
 }

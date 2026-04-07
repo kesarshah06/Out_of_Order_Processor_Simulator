@@ -51,4 +51,6 @@ public:
     bool isEmpty() const;
     void decrementTags(); // decrement tags in LSQ entries at commit when head is removed
     void flush(); // flush the LSQ 
+
+    void debugPrint();
 };

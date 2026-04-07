@@ -105,6 +105,7 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
 
 void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
     if (Pipeline.empty()) return;
 
     // Broadcast from front
@@ -130,6 +131,20 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
     for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
         Pipeline[i] = Pipeline[i + 1];
     }
+=======
+    // Shift first, THEN broadcast what fell off the front
+    // Pipeline[0] = oldest (completing), Pipeline[back] = newest (just entered)
+    
+    // Check if front stage is completing THIS cycle
+    std::optional<PipelineStage> completing;
+    if(Pipeline.size() > 1) completing = Pipeline[1];
+    else completing = Pipeline[0]; //set here
+    
+    // Shift everything left
+    for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
+        Pipeline[i] = Pipeline[i + 1];
+    }
+>>>>>>> Stashed changes
     Pipeline.back() = std::nullopt; // new empty stage at the back
     
     // Now broadcast the one that just completed
@@ -138,6 +153,9 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
         //make the slot for this stage busy = false in RS so that it can be removed from RS in the next cycle
         
     }
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
+=======
 >>>>>>> Stashed changes
 }
 

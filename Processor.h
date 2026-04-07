@@ -65,4 +65,6 @@ public:
     bool step();
 
     void dumpArchitecturalState();
+
+    void debugPrintCycle();
 };
