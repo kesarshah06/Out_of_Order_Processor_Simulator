@@ -104,21 +104,6 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
 }
 
 void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
-<<<<<<< Updated upstream
-<<<<<<< Updated upstream
-    if (Pipeline.empty()) return;
-
-    // Broadcast from front
-    if (Pipeline[0].has_value()) {
-        produceResult(cdb, Pipeline[0].value());
-    }
-
-    // Shift [1..back-1] → [0..back-2], leave back() alone
-    for (size_t i = 0; i + 1 < Pipeline.size(); ++i) {
-        Pipeline[i] = Pipeline[i + 1];
-    }
-    Pipeline.back() = std::nullopt;
-=======
     // Shift first, THEN broadcast what fell off the front
     // Pipeline[0] = oldest (completing), Pipeline[back] = newest (just entered)
     
@@ -131,32 +116,52 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
     for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
         Pipeline[i] = Pipeline[i + 1];
     }
-=======
-    // Shift first, THEN broadcast what fell off the front
-    // Pipeline[0] = oldest (completing), Pipeline[back] = newest (just entered)
-    
-    // Check if front stage is completing THIS cycle
-    std::optional<PipelineStage> completing;
-    if(Pipeline.size() > 1) completing = Pipeline[1];
-    else completing = Pipeline[0]; //set here
-    
-    // Shift everything left
-    for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
-        Pipeline[i] = Pipeline[i + 1];
-    }
->>>>>>> Stashed changes
     Pipeline.back() = std::nullopt; // new empty stage at the back
     
     // Now broadcast the one that just completed
     if (completing.has_value()) {
         produceResult(cdb, completing.value());
         //make the slot for this stage busy = false in RS so that it can be removed from RS in the next cycle
-        
+        UnitType unit = getUnitTypeFromOp(completing->op);
+        removeFromRSByTag(completing->tag, unit);
     }
-<<<<<<< Updated upstream
->>>>>>> Stashed changes
-=======
->>>>>>> Stashed changes
+}
+
+UnitType ExecutionUnit::getUnitTypeFromOp(OpCode op) const {
+    switch (op) {
+        case OpCode::ADD:
+        case OpCode::ADDI:
+        case OpCode::SUB:
+            return UnitType::ADDER;
+        case OpCode::MUL:
+            return UnitType::MULTIPLIER;
+        case OpCode::DIV:
+        case OpCode::REM:
+            return UnitType::DIVIDER;
+        case OpCode::LW:
+        case OpCode::SW:
+            return UnitType::LOADSTORE;
+        case OpCode::BEQ:
+        case OpCode::BNE:
+        case OpCode::J:
+            return UnitType::BRANCH;
+        case OpCode::AND:
+        case OpCode::OR:
+        case OpCode::XOR:
+            return UnitType::LOGIC;
+        default:
+            throw std::invalid_argument("Unknown opcode");
+    }
+}
+
+void ExecutionUnit::removeFromRSByTag(int tag, UnitType unit) {
+    auto& rs_entries = RS[unit];
+    for (auto& entry : rs_entries) {
+        if (entry.busy && entry.dest_rob_id == tag) {
+            entry.busy = false; // mark the slot as free
+            //std::cerr << "  [REMOVEBYTAG] unit=" << (int)unit << " tag=" << entry.dest_rob_id << "\n";
+        }
+    }
 }
 
 void ExecutionUnit::issueToPipeline(const RSEntry& entry) {

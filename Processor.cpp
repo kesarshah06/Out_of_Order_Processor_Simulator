@@ -646,7 +646,7 @@ std::cout << "} ";
 // Show Pipe
 std::cout << " | Pipe: ";
 for (auto& stage : unit->Pipeline) {
-if (stage.has_value()) std::cout << "[T" << stage->tag << ":" << getOpName(stage->op) << "] ";
+if (stage.has_value()) std::cout << "[T" << stage->r1 << stage->r2  << ":" << getOpName(stage->op) << "] ";
 else std::cout << "[--] ";
 }
 std::cout << "\n";

@@ -66,9 +66,9 @@ public:
     bool addToRS(const Instruction& instr, int rob_tag,int src1_val, bool src1_ready,int src1_tag, int src2_val, bool src2_ready, int src2_tag);
     int selectOldestReadyInstruction(UnitType unit) const;
     void removeFromRS(size_t index, UnitType unit);
-    void removeFromRSByTag(int tag);
+    void removeFromRSByTag(int tag, UnitType unit);
     //execution
     void produceResult(CommonDataBus& cdb, const PipelineStage& stage);
-    
+    UnitType getUnitTypeFromOp(OpCode op) const;
 };
 
