@@ -486,7 +486,7 @@ void Processor::stageCommit() {
             ROB.clear(); lsq.flush(); fetch_buffer.clear();
             for(auto& unit : units) {
                 for(auto& [u, slots] : unit.RS)
-                    for(auto& slot : slots) slot.busy = false;
+                    for(auto& slot : slots) {slot.busy = false; slot.in_pipeline = false;}
                 for(auto& stage : unit.Pipeline) stage = std::nullopt;
             }
             std::fill(RAT.begin(), RAT.end(), -1);

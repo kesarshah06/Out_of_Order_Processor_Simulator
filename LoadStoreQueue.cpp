@@ -15,53 +15,78 @@ bool LoadStoreQueue::isEmpty() const {
 }
 
 void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memory) {
-    if (entries.empty()) return;
+    bool older_started_this_cycle = false;
 
-    LSQEntry& head = entries.front();
-    if (head.memory_done) return;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        LSQEntry& e = entries[i];
+        if (e.memory_done) continue;
 
-    //compute address if base is ready but address not yet computed
-    if (!head.executed) {
-        if (!head.base_ready) return; // base reg not resolved yet
-        head.address_value = head.base_reg_value + head.offset;
-        head.executed = true;
-        head.cycles_remaining = latency-2; // start counting latency from next cycle
-        //return;
+        // Address-compute step: only one entry may start per cycle,
+        // and younger entries must wait until the next cycle.
+        if (!e.executed) {
+            if (!e.base_ready) {
+                // This entry is blocking; younger entries can still tick
+                // their already-in-progress countdowns, but cannot START.
+                older_started_this_cycle = true;
+                continue;
+            }
+            if (older_started_this_cycle) {
+                // An older entry just started this cycle — we wait.
+                continue;
+            }
+            e.address_value = e.base_reg_value + e.offset;
+            e.executed = true;
+            e.cycles_remaining = latency - 1;
+            older_started_this_cycle = true;
+            continue;
+        }
 
+        // Already executing — just tick down
+        e.cycles_remaining--;
+        if (e.cycles_remaining > 0) continue;
+
+        // Final cycle — same as before
+        if (e.op == OpCode::LW) {
+            int val = 0;
+            bool forwarded = false;
+            for (size_t j = i; j-- > 0; ) {
+                LSQEntry& older = entries[j];
+                if (older.op == OpCode::SW && older.executed &&
+                    older.address_value == e.address_value) {
+                    val = older.data_value;
+                    forwarded = true;
+                    break;
+                }
+            }
+            if (!forwarded) {
+                bool exc = (e.address_value < 0 ||
+                            e.address_value >= (int)Memory.size());
+                val = exc ? 0 : Memory[e.address_value];
+                cdb.addResult(Result{e.rob_tag, false, val, false, 0, exc});
+            } else {
+                cdb.addResult(Result{e.rob_tag, false, val, false, 0, false});
+            }
+            e.memory_done = true;
+        }
+        else if (e.op == OpCode::SW) {
+            cdb.addResult(Result{e.rob_tag, false, 0, false, 0, false});
+            e.memory_done = true;
+        }
     }
 
-    if(head.cycles_remaining > 0) {
-        head.cycles_remaining--;
-        return; // still waiting for memory access to complete
-     }
-
-    //loads can read memory and broadcast immediately
-    if (head.op == OpCode::LW) {
-        bool exc = (head.address_value < 0 || head.address_value >= (int)Memory.size());
-        int val = exc ? 0 : Memory[head.address_value];
-        cdb.addResult(Result{head.rob_tag, false, val, false, 0, exc});
-        head.memory_done = true;
-        entries.pop_front();
-    }
-
-    // stores: once address and data are both ready, broadcast to ROB so it can commit
-    else if (head.op == OpCode::SW) {
-        if (!head.data_ready) return; //store data not resolved yet
-        // Broadcast on CDB so ROB entry gets readybit=true and can commit
-        cdb.addResult(Result{head.rob_tag, false, 0, false, 0, false});
-        head.memory_done = true;      // signal to ROB that this store is ready to commit
+    // Erase completed LWs
+    for (auto it = entries.begin(); it != entries.end(); ) {
+        if (it->memory_done && it->op == OpCode::LW) it = entries.erase(it);
+        else ++it;
     }
 }
 
-// called by ROB commit stage for stores only
 void LoadStoreQueue::commitStore(std::vector<int>& Memory) {
-    // ROB at commit for store instructions
     if (entries.empty()) return;
-
     LSQEntry& head = entries.front();
-    if (head.op == OpCode::SW && head.memory_done) {
-    Memory[head.address_value] = head.data_value;
-    entries.pop_front();
+    if (head.op == OpCode::SW && head.memory_done && head.data_ready) {
+        Memory[head.address_value] = head.data_value;
+        entries.pop_front();
     }
 }
 
@@ -103,7 +128,7 @@ bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag,
     newEntry.data_value = data_val;
     newEntry.data_ready = data_ready;
     newEntry.data_tag = data_ready ? -1 : data_tag;
-
+  
     entries.push_back(newEntry);
     return true;
 }

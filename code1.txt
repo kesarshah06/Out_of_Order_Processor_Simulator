@@ -1,0 +1,6 @@
+.A: 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9     # int A[30] = {...}
+
+ADDI x2, x0, 5
+SW  x1, A(x2)     #store to address A
+LW  x3, A(x2)     #load from same address A
+ADD x4, x3, x5
