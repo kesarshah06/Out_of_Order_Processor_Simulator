@@ -481,6 +481,7 @@ bool Processor::stageCommit() {
     if(head.is_branch) {
         bool was_correct = (head.branch_taken == head.predicted_taken);
         bp.update(head.branch_pc, head.branch_target, head.branch_taken, was_correct);
+        //clock_cycle+=2;
         if(!was_correct) {
             pc = head.branch_taken ? head.branch_target : (head.branch_pc + 1);
             ROB.clear(); lsq.flush(); fetch_buffer.clear();
@@ -490,6 +491,7 @@ bool Processor::stageCommit() {
                 for(auto& stage : unit.Pipeline) stage = std::nullopt;
             }
             std::fill(RAT.begin(), RAT.end(), -1);
+            //clock_cycle++;
             return false;
         }
     }

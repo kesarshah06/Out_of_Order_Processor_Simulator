@@ -148,8 +148,6 @@ UnitType ExecutionUnit::getUnitTypeFromOp(OpCode op) const {
         case OpCode::BLT:
         case OpCode::BLE:
         case OpCode::J:
-        case OpCode::BLT:
-        case OpCode::BLE:
             return UnitType::BRANCH;
         case OpCode::AND:
         case OpCode::OR:

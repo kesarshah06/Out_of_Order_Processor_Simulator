@@ -24,7 +24,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         // Address-compute step: only one entry may start per cycle,
         // and younger entries must wait until the next cycle.
         if (!e.executed) {
-            if (!e.base_ready) {
+            if (!e.base_ready || (e.op == OpCode::SW && !e.data_ready)) {
                 // This entry is blocking; younger entries can still tick
                 // their already-in-progress countdowns, but cannot START.
                 older_started_this_cycle = true;
@@ -69,6 +69,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
             e.memory_done = true;
         }
         else if (e.op == OpCode::SW) {
+            if (!e.data_ready) continue; // wait for store data before marking done
             cdb.addResult(Result{e.rob_tag, false, 0, false, 0, false});
             e.memory_done = true;
         }

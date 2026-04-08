@@ -69,5 +69,6 @@ struct RSEntry {
     bool busy = false;
     int target_pc = 0;
     bool in_pipeline = false;
+    int ready_cycle = INT_MAX;
 };
 
