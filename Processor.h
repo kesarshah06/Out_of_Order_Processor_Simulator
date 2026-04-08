@@ -60,7 +60,7 @@ public:
 
     void stageExecuteAndBroadcast();
 
-    void stageCommit();
+    bool stageCommit();
 
     bool step();
 

@@ -145,6 +145,8 @@ UnitType ExecutionUnit::getUnitTypeFromOp(OpCode op) const {
             return UnitType::LOADSTORE;
         case OpCode::BEQ:
         case OpCode::BNE:
+        case OpCode::BLT:
+        case OpCode::BLE:
         case OpCode::J:
         case OpCode::BLT:
         case OpCode::BLE:
@@ -223,6 +225,7 @@ bool ExecutionUnit::addToRS(const Instruction& instr, int rob_tag,int src1_val, 
             slot.busy        = true;
             slot.op          = instr.op;
             slot.dest_rob_id = rob_tag;
+            slot.in_pipeline = false;
             slot.src1_value  = src1_val;
             slot.src1_ready  = src1_ready;
             slot.src2_value  = src2_val;

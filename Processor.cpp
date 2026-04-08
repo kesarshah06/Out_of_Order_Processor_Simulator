@@ -459,12 +459,12 @@ void Processor::stageExecuteAndBroadcast() {
 
     // 2. Forward CDB results to RS entries and LSQ so they can wake up next cycle
 };
-void Processor::stageCommit() {
-    if(ROB.empty()) return;
+bool Processor::stageCommit() {
+    if(ROB.empty()) return true;
 
     ROBEntry& head = ROB[0];
     
-    if(!head.readybit) return;
+    if(!head.readybit) return true;
 
     // Check exception at commit (in-order, correct)
     if(head.has_exception) {
@@ -475,7 +475,7 @@ void Processor::stageCommit() {
         fetch_buffer.clear();
         
         std::fill(RAT.begin(), RAT.end(), -1);
-        return;
+        return true;
     }
 
     if(head.is_branch) {
@@ -490,7 +490,7 @@ void Processor::stageCommit() {
                 for(auto& stage : unit.Pipeline) stage = std::nullopt;
             }
             std::fill(RAT.begin(), RAT.end(), -1);
-            return;
+            return false;
         }
     }
 
@@ -520,14 +520,19 @@ void Processor::stageCommit() {
         for(auto& stage : unit.Pipeline)
             if(stage.has_value() && stage->tag > 0) stage->tag--;
     }
+    return true;
 }
 bool Processor::step() {
     clock_cycle++;
-    stageCommit();
+    bool pipeline_not_flushed = stageCommit();
+
+    if(pipeline_not_flushed) {
+        stageExecuteAndBroadcast();
+        stageDecode();
+        stageFetch();
+    }
     
-    stageExecuteAndBroadcast();
-    stageDecode();
-    stageFetch();
+    
 
     // If an exception was handled this cycle (ROB flushed), stop simulation
     debugPrintCycle();
