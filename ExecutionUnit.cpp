@@ -134,8 +134,10 @@ UnitType ExecutionUnit::getUnitTypeFromOp(OpCode op) const {
         case OpCode::ADD:
         case OpCode::ADDI:
         case OpCode::SUB:
+        case OpCode::SLT:
+        case OpCode::SLTI:
             return UnitType::ADDER;
-        case OpCode::MUL:
+        case OpCode::MUL: 
             return UnitType::MULTIPLIER;
         case OpCode::DIV:
         case OpCode::REM:
@@ -147,12 +149,16 @@ UnitType ExecutionUnit::getUnitTypeFromOp(OpCode op) const {
         case OpCode::BNE:
         case OpCode::BLT:
         case OpCode::BLE:
-        case OpCode::J:
             return UnitType::BRANCH;
         case OpCode::AND:
         case OpCode::OR:
         case OpCode::XOR:
+        case OpCode::XORI:
+        case OpCode::ANDI:
+        case OpCode::ORI:
             return UnitType::LOGIC;
+        case OpCode::J:
+            return UnitType::BRANCH;
         default:
             throw std::invalid_argument("Unknown opcode");
     }

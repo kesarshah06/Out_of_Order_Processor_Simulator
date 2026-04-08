@@ -34,7 +34,26 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
                 // An older entry just started this cycle — we wait.
                 continue;
             }
-            e.address_value = e.base_reg_value + e.offset;
+
+            int target_addr = e.base_reg_value + e.offset;
+            bool clash = false;
+            // Check for store-to-load forwarding clash
+            if (e.op == OpCode::LW) {
+                for (size_t j = 0; j < i; ++j) {
+                    if (entries[j].op == OpCode::SW && entries[j].executed && entries[j].address_value == target_addr) {
+                        clash = true;
+                        break;
+                    }
+                }
+            }
+
+            if (clash && !e.fwd_penalty_applied) {
+                e.fwd_penalty_applied = true;
+                older_started_this_cycle = true; // This entry takes the "start slot" but just for the penalty bubble
+                continue;
+            }
+
+            e.address_value = target_addr;
             e.executed = true;
             e.cycles_remaining = latency - 1;
             older_started_this_cycle = true;
@@ -129,6 +148,7 @@ bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag,
     newEntry.data_value = data_val;
     newEntry.data_ready = data_ready;
     newEntry.data_tag = data_ready ? -1 : data_tag;
+    newEntry.fwd_penalty_applied = false;
   
     entries.push_back(newEntry);
     return true;

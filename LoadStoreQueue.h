@@ -23,6 +23,7 @@ struct LSQEntry {
     bool executed      = false; // address computed in executeLSQCycle
     bool memory_done  = false; // has completed memory access 
     int cycles_remaining = -1;
+    bool fwd_penalty_applied = false;
 };
 
 class LoadStoreQueue {
