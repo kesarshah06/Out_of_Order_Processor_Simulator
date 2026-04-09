@@ -104,15 +104,15 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
 }
 
 void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
-    // Shift first, THEN broadcast what fell off the front
-    // Pipeline[0] = oldest (completing), Pipeline[back] = newest (just entered)
+    // Shift first then broadcast popped 
+
     
-    // Check if front stage is completing THIS cycle
+    // Check which cycle completing
     std::optional<PipelineStage> completing;
     if(Pipeline.size() > 1) completing = Pipeline[1];
     else completing = Pipeline[0]; //set here
     
-    // Shift everything left
+    // Shift everything left (cycle step)
     for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
         Pipeline[i] = Pipeline[i + 1];
     }
@@ -205,7 +205,7 @@ void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
     stage.v1 = entry.src1_ready;
     stage.v2 = entry.src2_ready;
     stage.taken = false;
-    stage.target_pc = entry.target_pc; // for branch instructions, the target PC is stored in the RSEntry
+    stage.target_pc = entry.target_pc; // for branch instructions the target PC is stored in the RSEntry
 
     Pipeline.back() = stage;
 }

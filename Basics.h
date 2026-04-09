@@ -1,4 +1,5 @@
 #pragma once
+#include <climits> //for INT_MAX
 #include <string>
 #include <vector>
 #include <unordered_map>

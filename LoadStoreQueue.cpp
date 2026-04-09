@@ -21,23 +21,20 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         LSQEntry& e = entries[i];
         if (e.memory_done) continue;
 
-        // Address-compute step: only one entry may start per cycle,
-        // and younger entries must wait until the next cycle.
+        // only one entry may start per cycle 
         if (!e.executed) {
             if (!e.base_ready || (e.op == OpCode::SW && !e.data_ready)) {
-                // This entry is blocking; younger entries can still tick
-                // their already-in-progress countdowns, but cannot START.
                 older_started_this_cycle = true;
                 continue;
             }
             if (older_started_this_cycle) {
-                // An older entry just started this cycle — we wait.
+                //we wait for older instr to complete 
                 continue;
             }
 
             int target_addr = e.base_reg_value + e.offset;
             bool clash = false;
-            // Check for store-to-load forwarding clash
+            // Check for store-load forwarding clashes
             if (e.op == OpCode::LW) {
                 for (size_t j = 0; j < i; ++j) {
                     if (entries[j].op == OpCode::SW && entries[j].executed && entries[j].address_value == target_addr) {
@@ -49,7 +46,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
 
             if (clash && !e.fwd_penalty_applied) {
                 e.fwd_penalty_applied = true;
-                older_started_this_cycle = true; // This entry takes the "start slot" but just for the penalty bubble
+                older_started_this_cycle = true; 
                 continue;
             }
 
@@ -60,11 +57,11 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
             continue;
         }
 
-        // Already executing — just tick down
+        //decrease cycles as alr executing
         e.cycles_remaining--;
         if (e.cycles_remaining > 0) continue;
 
-        // Final cycle — same as before
+        // memory access completes this cycle
         if (e.op == OpCode::LW) {
             int val = 0;
             bool forwarded = false;
@@ -94,7 +91,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         }
     }
 
-    // Erase completed LWs
+    // erase complete lws
     for (auto it = entries.begin(); it != entries.end(); ) {
         if (it->memory_done && it->op == OpCode::LW) it = entries.erase(it);
         else ++it;
@@ -135,7 +132,7 @@ bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag,
     int data_val, bool data_ready, int data_tag) {
 
     if (entries.size() >= rs_size) {
-        return false; // LSQ full, stall
+        return false; // lsq is full so stalls
     }
 
     LSQEntry newEntry;

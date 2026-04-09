@@ -44,7 +44,7 @@ Instruction handleInst(const std::string& line, std::vector<Instruction>& inst_m
         if(line[i] == '#') break; // comment, ignore rest of line
         if(line[i] == ' ' || line[i] == '\t' || line[i] == '\n') {
             for(char& c : opcode) c = tolower(c);
-            cout << "Opcode: " << opcode << endl;
+            //cout << "Opcode: " << opcode << endl;
             if(opcode == "add") {
                 currInst.op = OpCode::ADD;
                 // parse dest, src1, src2

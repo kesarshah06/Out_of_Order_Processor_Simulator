@@ -7,7 +7,7 @@ Processor::Processor(ProcessorConfig& config) : lsq(config) {
     pc = 0;
     clock_cycle = 0;
     ARF.resize(config.num_regs, 0);
-    RAT.resize(config.num_regs, -1); // initialize RAT to -1 indicating all architectural registers are initially mapped to themselves
+    RAT.resize(config.num_regs, -1); // initialize RAT to -1 
     Memory.resize(config.mem_size, 0);
 
     adder_rs_size = config.adder_rs_size;
@@ -47,7 +47,7 @@ void Processor::loadProgram(const std::string& filename) {
     while(file) {
         string line;
         getline(file, line);
-        // Strip Windows \r so label lookups don't get "while\r" instead of "while"
+        // strip Windows \r so label 
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if(!line.empty()) {
             lines.push_back(line);
@@ -255,7 +255,7 @@ void Processor::stageDecode() {
         lsq.addToLSQ(
             inst.op,
             sw_rob_tag, // rob tag
-            base_val, base_rdy, base_tag, // base value for store, will be updated in LSQ entry when address is computed
+            base_val, base_rdy, base_tag, // base value for store
             inst.imm, // offset
             data_val, data_rdy, data_tag // store data
         );
@@ -285,12 +285,12 @@ void Processor::stageDecode() {
         if(inst.src1 != -1) { 
             // if there is a source register
             if(RAT[inst.src1] == -1) { 
-                // if the source register is not renamed, it means it is ready in ARF
+                // if the source register is not renamed it is ready in ARF
                 newRSEntry.src1_value = ARF[inst.src1];
                 newRSEntry.src1_ready = true;
             }
             else { 
-                // if the source register is renamed, we need to check the ROB to see if it is ready
+                // if the source register is renamed we need to check the ROB to see if it is ready
                 int rob_id = RAT[inst.src1];
                 if(ROB[rob_id].readybit) {
                     newRSEntry.src1_value = ROB[rob_id].reg_value;
@@ -304,13 +304,13 @@ void Processor::stageDecode() {
         }
         else {
             newRSEntry.src1_valid = false;
-            newRSEntry.src1_ready = true; // no src1, treat as ready
+            newRSEntry.src1_ready = true; // no src1 sotreat as ready
         }
 
         if(isBranch(inst)) {
             newROBEntry.branch_pc = inst.pc;
             newROBEntry.predicted_taken = inst.predicted_taken;
-            newRSEntry.target_pc = inst.imm; // for branch instructions, we will use the immediate field to store the target PC for easier access during execution
+            newRSEntry.target_pc = inst.imm; // for branch instructions we will use the immediate field to store the target PC for easier access during execution
         }
 
         if(inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI) {
@@ -320,12 +320,12 @@ void Processor::stageDecode() {
         else if(inst.src2 != -1) { 
             // if there is a second source register
             if(RAT[inst.src2] == -1) { 
-                // if the source register is not renamed, it means it is ready in ARF
+                // if the source register is not renamed it is ready in ARF
                 newRSEntry.src2_value = ARF[inst.src2];
                 newRSEntry.src2_ready = true;
             }
             else { 
-                // if the source register is renamed, we need to check the ROB to see if it is ready
+                // if the source register is renamed we need to check the ROB to see if it is ready
                 int rob_id = RAT[inst.src2];
                 if(ROB[rob_id].readybit) {
                     newRSEntry.src2_value = ROB[rob_id].reg_value;
@@ -339,7 +339,7 @@ void Processor::stageDecode() {
         }
         else {
             newRSEntry.src2_valid = false;
-            newRSEntry.src2_ready = true; // no src2, treat as ready
+            newRSEntry.src2_ready = true; // no src2 treat as ready
         }
     }
 
@@ -353,11 +353,11 @@ void Processor::stageDecode() {
         for (auto& slot : target_unit->RS[unit]) {
             if (!slot.busy) { rs_has_space = true; break; }
         }
-        if (!rs_has_space) return; }// stall if no RS slot available in target unit}
+        if (!rs_has_space) return; }// stall if no RS slot available in target unit
 
     if (inst.dest != -1 && inst.dest != 0 &&
         inst.op != OpCode::SW &&
-        !isBranch(inst) && inst.op != OpCode::J) { // if there is a destination register and it's not x0 and the instruction is not a store or branch or jump
+        !isBranch(inst) && inst.op != OpCode::J) { // if there is a destination register and it's not x0 
 
         RAT[inst.dest] = ROB.size(); // rename the destination register to the new ROB entry
     }
@@ -366,7 +366,7 @@ void Processor::stageDecode() {
     ROB.push_back(newROBEntry); // add the instruction to the ROB
 
     if (inst.op == OpCode::J) {
-        ROB.back().readybit = true;  // J has no data result, always ready to commit
+        ROB.back().readybit = true;  // J has no data result directly goes to commit
     }
 
     if (inst.op != OpCode::J) {
@@ -400,14 +400,13 @@ void Processor::stageExecuteAndBroadcast() {
 
     for (auto& unit : units) {
         if (unit.name == UnitType::LOADSTORE) continue;
-        unit.executeCycle(cdb);   // calls advancePipeline → produceResult → cdb
+        unit.executeCycle(cdb);   // calls advancePipeline then produceResult then cdb
     }
     lsq.executeLSQCycle(cdb, Memory);
     
 
-    // finding an instruction that has both source values ready in the RS of 
-    // each unit and issuing it to the pipeline of the corresponding unit. 
-    // We issue at most one instruction per unit per cycle, prioritising the oldest (lowest ROB tag).
+    // finding an instruction that has both source values ready and issuing it to the pipeline of the corresponding unit
+   
     for(auto& unit : units) {
         if (unit.name == UnitType::LOADSTORE) continue;
         int idx = unit.selectOldestReadyInstruction(unit.name);
@@ -434,10 +433,9 @@ void Processor::stageExecuteAndBroadcast() {
     lsq.captureFromCDB_LSQ(cdb);
     for(auto& unit : units) {
         unit.captureFromCDB(cdb);
-        // After capturing from CDB, we can remove the completed instructions from the RS
-        
+  
     }
-    // 1. Update ROB from CDB results first
+    // Update ROB from CDB results 
     bool exception_this_cycle = false;
     for(const Result& res : cdb.getResults()) {
         if(res.tag < (int)ROB.size()) {
@@ -457,7 +455,7 @@ void Processor::stageExecuteAndBroadcast() {
 
     
 
-    // 2. Forward CDB results to RS entries and LSQ so they can wake up next cycle
+    //Forward CDB results to RS entries and LSQ
 };
 bool Processor::stageCommit() {
     if(ROB.empty()) return true;
@@ -466,7 +464,7 @@ bool Processor::stageCommit() {
     
     if(!head.readybit) return true;
 
-    // Check exception at commit (in-order, correct)
+    // Check exception at commit 
     if(head.has_exception) {
         exception = true;
         pc = head.inst_pc-1;
@@ -481,7 +479,7 @@ bool Processor::stageCommit() {
     if(head.is_branch) {
         bool was_correct = (head.branch_taken == head.predicted_taken);
         bp.update(head.branch_pc, head.branch_target, head.branch_taken, was_correct);
-        //clock_cycle+=2;
+        // If the branch was mispredicted we need to flush the pipeline and update the PC to the correct target
         if(!was_correct) {
             pc = head.branch_taken ? head.branch_target : (head.branch_pc + 1);
             ROB.clear(); lsq.flush(); fetch_buffer.clear();
@@ -491,22 +489,22 @@ bool Processor::stageCommit() {
                 for(auto& stage : unit.Pipeline) stage = std::nullopt;
             }
             std::fill(RAT.begin(), RAT.end(), -1);
-            //clock_cycle++;
+       
             return false;
         }
     }
-
+    // store instruction commit the store to memory
     if(head.inst_pc >= 0 && head.inst_pc < (int)inst_memory.size() &&
        inst_memory[head.inst_pc].op == OpCode::SW) {
         lsq.commitStore(Memory);
     }
-
+    // for other instructions update the ARF and RAT
     int arch_reg_id = head.arch_reg_id;
     if(arch_reg_id > 0 && arch_reg_id < (int)ARF.size()) {
         ARF[arch_reg_id] = head.reg_value;
         if(RAT[arch_reg_id] == 0) RAT[arch_reg_id] = -1;
     }
-
+    // remove the instruction from the ROB and update the RAT 
     ROB.erase(ROB.begin());
     lsq.decrementTags();
     for(auto& rat_entry : RAT)
@@ -527,17 +525,15 @@ bool Processor::stageCommit() {
 bool Processor::step() {
     clock_cycle++;
     bool pipeline_not_flushed = stageCommit();
-
+    // If the pipeline was flushed skip the rest of the stages this cycle to squash instr
     if(pipeline_not_flushed) {
-        stageExecuteAndBroadcast();
+        stageExecuteAndBroadcast(); 
         stageDecode();
         stageFetch();
     }
     
-    
-
-    // If an exception was handled this cycle (ROB flushed), stop simulation
-    debugPrintCycle();
+    // If an exception was handled this cycle stop simulation
+    //debugPrintCycle();
 
     if(exception) {
         return false;
