@@ -11,21 +11,18 @@ all: main
 
 main: $(SRCS)
 	$(CXX) $(CXXFLAGS) $(SRCS) -o main
-	@echo "Build successful — 'main' created."
-
 
 # make compile FILE=<filename.cpp>
 
 compile:
-	@echo "Compiling simulator:"
-	$(CXX) $(CXXFLAGS) $(SRCS) -o main
-	@echo "Build successful — 'main' created."
 
+	$(CXX) $(CXXFLAGS) $(SRCS) -o main
+	
 # make run FILE=<filename.s>
 run: main
-	@echo "Running simulator on $(FILE)..."
+	
 	./main $(FILE)
-	@echo "Done."
+	
 # make test     
 
 test: main
