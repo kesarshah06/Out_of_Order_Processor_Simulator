@@ -35,17 +35,21 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
 
             int target_addr = e.base_reg_value + e.offset;
             bool clash = false;
+            bool clash_sw_done = false; // true if the clashing SW is already memory_done
             // Check for store-load forwarding clashes
             if (e.op == OpCode::LW) {
                 for (size_t j = 0; j < i; ++j) {
                     if (entries[j].op == OpCode::SW && entries[j].executed && entries[j].address_value == target_addr) {
                         clash = true;
+                        clash_sw_done = entries[j].memory_done;
                         break;
                     }
                 }
             }
 
-            if (clash && !e.fwd_penalty_applied) {
+            // Only stall for one penalty cycle if the matching SW is still in-flight
+            // If the SW is already done, the LW should start immediately and get the forwarded value no penalty needed.
+            if (clash && !clash_sw_done && !e.fwd_penalty_applied) {
                 e.fwd_penalty_applied = true;
                 older_started_this_cycle = true; 
                 continue;

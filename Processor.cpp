@@ -402,6 +402,11 @@ void Processor::stageExecuteAndBroadcast() {
         if (unit.name == UnitType::LOADSTORE) continue;
         unit.executeCycle(cdb);   // calls advancePipeline then produceResult then cdb
     }
+    // Capture CDB results into LSQ BEFORE executing LSQ cycle so that
+    // store-to-load forwarding works in the same cycle when a store's data
+    // arrives on the CDB (e.g. from ADDI) and a load needs that forwarded value.
+    lsq.captureFromCDB_LSQ(cdb);
+
     lsq.executeLSQCycle(cdb, Memory);
     
 
@@ -430,7 +435,6 @@ void Processor::stageExecuteAndBroadcast() {
     }
         */
 
-    lsq.captureFromCDB_LSQ(cdb);
     for(auto& unit : units) {
         unit.captureFromCDB(cdb);
   
