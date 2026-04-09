@@ -1,0 +1,7 @@
+.A: 0
+addi x1, x0, 10
+addi x2, x0, 2
+addi x4, x0, 99
+div x3, x1, x2
+sw x4, A(x0)
+lw x5, A(x0)

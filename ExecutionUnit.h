@@ -58,7 +58,7 @@ public:
     void executeCycle(CommonDataBus& cdb);
     //pipline helpers
     void advancePipeline(CommonDataBus& cdb);
-    void issueToPipeline(const RSEntry& entry);
+    void issueToPipeline(const RSEntry& entry, CommonDataBus& cdb);
     bool isPipelineEmpty() const;;
     //pipeline
     std::vector<std::optional<PipelineStage>> Pipeline; // size = latency
@@ -67,8 +67,11 @@ public:
     int selectOldestReadyInstruction(UnitType unit) const;
     void removeFromRS(size_t index, UnitType unit);
     void removeFromRSByTag(int tag, UnitType unit);
+    // RS removal tracking
+    std::vector<std::pair<int, UnitType>> pending_removals;
     //execution
     void produceResult(CommonDataBus& cdb, const PipelineStage& stage);
     UnitType getUnitTypeFromOp(OpCode op) const;
+    void decrementPendingTags();
 };
 

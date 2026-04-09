@@ -75,6 +75,10 @@ bool CommonDataBus::hasExceptionBroadcast() const {
 }
 
 void ExecutionUnit::executeCycle(CommonDataBus& cdb) {
+    for (const auto& [tag, unit] : pending_removals) {
+        removeFromRSByTag(tag, unit);
+    }
+    pending_removals.clear();
     advancePipeline(cdb);
 }
 
@@ -124,7 +128,11 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
         //make the slot for this stage busy = false in RS so that it can be removed from RS in the next cycle
         completing->busy = false;
         UnitType unit = getUnitTypeFromOp(completing->op);
-        removeFromRSByTag(completing->tag, unit);
+        if (this->name == UnitType::DIVIDER) {
+            pending_removals.push_back({completing->tag, unit});
+        } else {
+            removeFromRSByTag(completing->tag, unit);
+        }
         
     }
 }
@@ -186,15 +194,28 @@ void ExecutionUnit::removeFromRSByTag(int tag, UnitType unit) {
     }
 }
 
-void ExecutionUnit::issueToPipeline(const RSEntry& entry) {
+void ExecutionUnit::issueToPipeline(const RSEntry& entry, CommonDataBus& cdb) {
+    if(latency == 1) {
+        produceResult(cdb, PipelineStage{
+            .busy = true,
+            .op = entry.op,
+            .tag = entry.dest_rob_id,
+            .r1 = entry.src1_value,
+            .r2 = entry.src2_value,
+            .v1 = entry.src1_ready,
+            .v2 = entry.src2_ready,
+            .taken = false,
+            .target_pc = entry.target_pc
+        });
+        removeFromRSByTag(entry.dest_rob_id, getUnitTypeFromOp(entry.op));
+        return;
+    }
     if(Pipeline.back() != std::nullopt) {
         return;
     }
     if (!entry.src1_ready || !entry.src2_ready) {
         return;
     }
-
-    if (Pipeline.back().has_value()) return;
 
     PipelineStage stage{};
     stage.busy = true;
@@ -385,4 +406,9 @@ void ExecutionUnit::produceResult(CommonDataBus& cdb, const PipelineStage& stage
         }
     }
 
+}
+void ExecutionUnit::decrementPendingTags() {
+    for(auto& p : pending_removals) {
+        if(p.first > 0) p.first--;
+    }
 }

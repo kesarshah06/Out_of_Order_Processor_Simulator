@@ -1,3 +1,4 @@
+
 #include "LoadStoreQueue.h"
 
 LoadStoreQueue::LoadStoreQueue(const ProcessorConfig& cfg) {
@@ -52,9 +53,9 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
 
             e.address_value = target_addr;
             e.executed = true;
-            e.cycles_remaining = latency - 1;
+            e.cycles_remaining = latency;
             older_started_this_cycle = true;
-            continue;
+            // Removed continue to allow same-cycle decrement
         }
 
         //decrease cycles as alr executing
@@ -68,7 +69,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
             for (size_t j = i; j-- > 0; ) {
                 LSQEntry& older = entries[j];
                 if (older.op == OpCode::SW && older.executed &&
-                    older.address_value == e.address_value) {
+                    older.address_value == e.address_value && older.data_ready) {
                     val = older.data_value;
                     forwarded = true;
                     break;

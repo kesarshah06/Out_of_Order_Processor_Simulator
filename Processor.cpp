@@ -413,7 +413,7 @@ void Processor::stageExecuteAndBroadcast() {
         if(idx != -1) {
             if(!unit.Pipeline.empty() && unit.Pipeline.back() == std::nullopt && !unit.RS[unit.name][idx].in_pipeline) { // if pipeline is not busy and the instruction is not already in pipeline
                 unit.RS[unit.name][idx].in_pipeline = true; // mark the instruction as in pipeline to prevent re-issuing
-                unit.issueToPipeline(unit.RS[unit.name][idx]);
+                unit.issueToPipeline(unit.RS[unit.name][idx], cdb);
                 //unit.removeFromRS(idx, unit.name);
             }
         }
@@ -511,6 +511,7 @@ bool Processor::stageCommit() {
         if(rat_entry > 0) rat_entry--;
 
     for(auto& unit : units) {
+        unit.decrementPendingTags();
         for(auto& [u, slots] : unit.RS)
             for(auto& slot : slots) if(slot.busy) {
                 if(slot.src1_tag > 0) slot.src1_tag--;
@@ -520,10 +521,13 @@ bool Processor::stageCommit() {
         for(auto& stage : unit.Pipeline)
             if(stage.has_value() && stage->tag > 0) stage->tag--;
     }
+
+    cout << clock_cycle << ": " << "Committed instruction at PC " << head.inst_pc << " updating ARF x" << arch_reg_id << " to value " << head.reg_value << endl;
     return true;
 }
 bool Processor::step() {
     clock_cycle++;
+    //std::cout << "--- Cycle " << clock_cycle << " ---" << std::endl;
     bool pipeline_not_flushed = stageCommit();
     // If the pipeline was flushed skip the rest of the stages this cycle to squash instr
     if(pipeline_not_flushed) {
@@ -533,7 +537,7 @@ bool Processor::step() {
     }
     
     // If an exception was handled this cycle stop simulation
-    //debugPrintCycle();
+    debugPrintCycle();
 
     if(exception) {
         return false;
