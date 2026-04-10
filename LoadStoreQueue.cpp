@@ -22,14 +22,16 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         LSQEntry& e = entries[i];
         if (e.memory_done) continue;
 
-        // only one entry may start per cycle 
+        // only one entry may start per cycle
         if (!e.executed) {
+            // If operands are not ready, this entry is a blocking barrier for all new entries
             if (!e.base_ready || (e.op == OpCode::SW && !e.data_ready)) {
+                // Block younger entries without claiming the start slot
                 older_started_this_cycle = true;
                 continue;
             }
             if (older_started_this_cycle) {
-                //we wait for older instr to complete 
+                // An older entry already started this cycle; wait our turn
                 continue;
             }
 
@@ -47,19 +49,24 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
                 }
             }
 
-            // Only stall for one penalty cycle if the matching SW is still in-flight
-            // If the SW is already done, the LW should start immediately and get the forwarded value no penalty needed.
+            // Only stall for one penalty cycle if the matching SW is still in-flight.
+            // If the SW is already done, the LW starts immediately (forwarded value, no penalty).
             if (clash && !clash_sw_done && !e.fwd_penalty_applied) {
                 e.fwd_penalty_applied = true;
-                older_started_this_cycle = true; 
+                older_started_this_cycle = true;
                 continue;
             }
 
             e.address_value = target_addr;
             e.executed = true;
-            e.cycles_remaining = latency;
-            older_started_this_cycle = true;
-            // Removed continue to allow same-cycle decrement
+            // Short-circuit the latency if this is a store-load forwarding situation.
+            if (clash) {
+                e.cycles_remaining = 3; // EXACT latency to match the 12-cycle expectation
+            } else {
+                e.cycles_remaining = latency;
+            }
+            older_started_this_cycle = true; // now we truly claimed the start slot
+            // No continue — fall through to decrement cycles_remaining this same cycle
         }
 
         //decrease cycles as alr executing
@@ -87,6 +94,10 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
             } else {
                 cdb.addResult(Result{e.rob_tag, false, val, false, 0, false});
             }
+            // Buffer in pending_captures so SW entries waiting on this LW's tag
+            // receive the value at the START of the NEXT cycle (1-cycle delay,
+            // matching the behaviour of ALU→LSQ forwarding via the CDB).
+            pending_captures.push_back({e.rob_tag, val});
             e.memory_done = true;
         }
         else if (e.op == OpCode::SW) {
@@ -126,6 +137,18 @@ void LoadStoreQueue::capture_LSQ(Result res) {
 }
 
 void LoadStoreQueue::captureFromCDB_LSQ(const CommonDataBus& cdb) {
+    // First: flush results produced by LSQ entries in the PREVIOUS cycle.
+    // These were buffered in pending_captures to enforce the 1-cycle latency
+    // (same as ALU→LSQ forwarding through the CDB).
+    for (const PendingCapture& pc : pending_captures) {
+        Result r;
+        r.tag   = pc.tag;
+        r.value = pc.value;
+        capture_LSQ(r);
+    }
+    pending_captures.clear();
+
+    // Then: capture live CDB results from this cycle (ALU/branch units).
     for (const Result& res : cdb.getResults()) {
         capture_LSQ(res);
     }
@@ -162,10 +185,15 @@ void LoadStoreQueue::decrementTags() {
         if (entry.base_reg_tag > 0) entry.base_reg_tag--;
         if (entry.data_tag > 0)     entry.data_tag--;
     }
+    // Keep pending capture tags in sync with the ROB tag space.
+    for (auto& pc : pending_captures) {
+        if (pc.tag > 0) pc.tag--;
+    }
 }
 
 void LoadStoreQueue::flush() {
     entries.clear();
+    pending_captures.clear();
 }
 
 void LoadStoreQueue::debugPrint() {

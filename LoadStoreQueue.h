@@ -26,12 +26,22 @@ struct LSQEntry {
     bool fwd_penalty_applied = false;
 };
 
+// Holds a CDB result that the LSQ produced internally this cycle.
+// It is applied to waiting entries at the start of the next cycle
+struct PendingCapture {
+    int  tag;
+    int  value;
+};
+
 class LoadStoreQueue {
 public:
     LoadStoreQueue(const ProcessorConfig& cfg);
     std::deque<LSQEntry> entries;
     int latency;
     int rs_size;
+
+    // CDB results produced by LSQ entries (LWs) this cycle applied next cycle
+    std::deque<PendingCapture> pending_captures;
 
     // Dependency capture
     void capture_LSQ(Result res);

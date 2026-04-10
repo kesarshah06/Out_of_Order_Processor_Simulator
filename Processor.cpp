@@ -402,12 +402,11 @@ void Processor::stageExecuteAndBroadcast() {
         if (unit.name == UnitType::LOADSTORE) continue;
         unit.executeCycle(cdb);   // calls advancePipeline then produceResult then cdb
     }
-    // Capture CDB results into LSQ BEFORE executing LSQ cycle so that
-    // store-to-load forwarding works in the same cycle when a store's data
-    // arrives on the CDB (e.g. from ADDI) and a load needs that forwarded value.
-    lsq.captureFromCDB_LSQ(cdb);
-
+    // Execute the LSQ first (maintains 1-cycle ALU->LSQ delay)
     lsq.executeLSQCycle(cdb, Memory);
+
+    // Capture CDB results immediately after
+    lsq.captureFromCDB_LSQ(cdb);
     
 
     // finding an instruction that has both source values ready and issuing it to the pipeline of the corresponding unit
@@ -508,6 +507,10 @@ bool Processor::stageCommit() {
         ARF[arch_reg_id] = head.reg_value;
         if(RAT[arch_reg_id] == 0) RAT[arch_reg_id] = -1;
     }
+    // Extract details for logging before erasing
+    int log_pc = head.inst_pc;
+    int log_val = head.reg_value;
+
     // remove the instruction from the ROB and update the RAT 
     ROB.erase(ROB.begin());
     lsq.decrementTags();
@@ -526,7 +529,7 @@ bool Processor::stageCommit() {
             if(stage.has_value() && stage->tag > 0) stage->tag--;
     }
 
-    cout << clock_cycle << ": " << "Committed instruction at PC " << head.inst_pc << " updating ARF x" << arch_reg_id << " to value " << head.reg_value << endl;
+    cout << clock_cycle << ": " << "Committed instruction at PC " << log_pc << " updating ARF x" << arch_reg_id << " to value " << log_val << endl;
     return true;
 }
 bool Processor::step() {
