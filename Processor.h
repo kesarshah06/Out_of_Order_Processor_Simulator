@@ -30,6 +30,7 @@ public:
     std::vector<int> RAT;
     std::vector<int> Memory; // Memory
     bool exception = false; // exception bit
+    int exception_inst_num = 0; // 1-indexed instruction number that caused exception
 
     // register alias table / reorder buffer
 

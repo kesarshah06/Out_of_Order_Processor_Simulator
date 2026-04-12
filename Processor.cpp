@@ -151,6 +151,7 @@ void Processor::stageFetch() {
     pc++;
     if(isBranch(inst)) {
         int target_pc = inst.imm; // calculate the target PC for branch instructions
+        if(inst.imm == -1) target_pc = pc;
         bool prediction = bp.predict(inst.pc, inst.imm, inst.op); // get the branch prediction
         fetch_buffer[0].predicted_taken = prediction;
         if(prediction) {
@@ -159,7 +160,9 @@ void Processor::stageFetch() {
     }
 
     if(inst.op == OpCode::J) {
-        pc = inst.imm; // for jump instruction, update PC to target
+        if(inst.imm != -1) {
+            pc = inst.imm; // for jump instruction, update PC to target
+        }
     }
     
     return;
@@ -474,13 +477,12 @@ bool Processor::stageCommit() {
     // Check exception at commit
     if (head.has_exception) {
         exception = true;
-        pc = head.inst_pc-1;
+        exception_inst_num = head.inst_pc + 1; // 1-indexed, saved before ROB flush
         ROB.clear();
         lsq.flush();
         fetch_buffer.clear();
-        
         std::fill(RAT.begin(), RAT.end(), -1);
-        return true;
+        return false; // treated like a flush → stageFetch will NOT run (avoids BP corrupting pc)
     }
 
     if(head.is_branch) {
@@ -533,7 +535,7 @@ bool Processor::stageCommit() {
             if(stage.has_value() && stage->tag > 0) stage->tag--;
     }
 
-    cout << clock_cycle << ": " << "Committed instruction at PC " << log_pc << " updating ARF x" << arch_reg_id << " to value " << log_val << endl;
+    //cout << clock_cycle << ": " << "Committed instruction at PC " << log_pc << " updating ARF x" << arch_reg_id << " to value " << log_val << endl;
     return true;
 }
 bool Processor::step() {
@@ -564,17 +566,17 @@ void Processor::dumpArchitecturalState() {
         if ((i+1) % 8 == 0) std::cout << std::endl;
     }
     if (exception) {
-        std::cout << "EXCEPTION raised by instruction " << pc + 1 << std::endl;
+        std::cout << "EXCEPTION raised by instruction " << exception_inst_num << std::endl;
     }
     std::cout << "Branch Predictor Stats: " << bp.correct_predictions << "/" << bp.total_branches << " correct.\n";
     // Print memory 50 values per line to match expected ans file format
-    for (int i = 0; i < (int)Memory.size(); i++) {
+    /*for (int i = 0; i < (int)Memory.size(); i++) {
         std::cout << Memory[i];
         if ((i + 1) % 50 == 0 || i + 1 == (int)Memory.size())
             std::cout << "\n";
         else
             std::cout << " ";
-    }
+    }*/
 }
 void Processor::debugPrintCycle() {
 auto getOpName = [](OpCode op) -> std::string {
