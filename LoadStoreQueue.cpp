@@ -24,22 +24,22 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
         LSQEntry& e = entries[i];
         if (e.memory_done) continue;
 
-        // Only one entry may START per cycle (in-order issue)
+        // only one etry starts per cycle
         if (!e.executed) {
-            // If operands are not ready, block younger entries 
+            // if operands are not ready block younger entries 
             if (!e.base_ready || (e.op == OpCode::SW && !e.data_ready)) {
-                older_started_this_cycle = true;  // barrier: nothing younger can start
+                older_started_this_cycle = true;  // nothing younger can start
                 continue;
             }
             if (older_started_this_cycle) {
-                // An older entry already started this cycle; wait
+                // An older entry already started this cycle then wait
                 continue;
             }
 
             int target_addr = e.base_reg_value + e.offset;
             e.address_value = target_addr;
             e.executed = true;
-            e.cycles_remaining = latency;   // single-decrement: decrement once at end of this cycle
+            e.cycles_remaining = latency;   // decrement once at end of this cycle
             older_started_this_cycle = true;
         }
 
@@ -52,8 +52,8 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
             int val = 0;
             bool forwarded = false;
 
-            // 1. Prefer forwarding from a younger-but-older SW entry in the LSQ
-            //    (SW still in LSQ, i.e., not yet committed to memory)
+            // Prefer forwarding from a younger-but-older SW entry in the LSQ
+        
             for (size_t j = i; j-- > 0; ) {
                 LSQEntry& older = entries[j];
                 if (older.op == OpCode::SW && older.executed &&
@@ -64,8 +64,8 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
                 }
             }
 
-            // 2. Forward from a committed-but-un-retired SW in the ROB
-            //    (SW left the LSQ; ROB still has store_address/store_value)
+            // Forward from a committed-but-un-retired SW in the ROB
+        
             if (!forwarded) {
                 uint64_t best_id = 0;
                 bool found_rob = false;
@@ -82,7 +82,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
                 if (found_rob) forwarded = true;
             }
 
-            // 3. Fall back to memory (SW already committed to memory)
+            //  Fall back to memory (SW already committed to memory)
             if (!forwarded) {
                 bool exc = (e.address_value < 0 || e.address_value >= (int)Memory.size());
                 val = exc ? 0 : Memory[e.address_value];
@@ -91,7 +91,7 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
                 cdb.addResult(Result{e.rob_tag, false, val, false, 0, false});
             }
 
-            // Pending capture for LSQ entries waiting on this LW's tag (1-cycle ALU delay)
+            // Pending capture for LSQ entries waiting on this LW's tag 
             pending_captures.push_back({e.rob_tag, val});
             e.memory_done = true;
             e.just_finished = true;
@@ -141,9 +141,8 @@ void LoadStoreQueue::capture_LSQ(Result res) {
 }
 
 void LoadStoreQueue::captureFromCDB_LSQ(const CommonDataBus& cdb) {
-    // First: flush results produced by LSQ entries in the PREVIOUS cycle.
-    // These were buffered in pending_captures to enforce the 1-cycle latency
-    // (same as ALU→LSQ forwarding through the CDB).
+    // flush results produced by LSQ entries in the previous cycle.
+
     for (const PendingCapture& pc : pending_captures) {
         Result r;
         r.tag   = pc.tag;
@@ -152,7 +151,7 @@ void LoadStoreQueue::captureFromCDB_LSQ(const CommonDataBus& cdb) {
     }
     pending_captures.clear();
 
-    // Then: capture live CDB results from this cycle (ALU/branch units).
+    // capture live CDB results from this cycle
     for (const Result& res : cdb.getResults()) {
         capture_LSQ(res);
     }

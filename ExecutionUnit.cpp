@@ -118,11 +118,11 @@ void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
     Pipeline.back() = std::nullopt;
 
     // Broadcast completed instruction and DEFER RS removal to next cycle
-    // (mirrors reference: releaseCompletedRSEntries() runs at START of next step())
+   
     if (completing.has_value()) {
         produceResult(cdb, completing.value());
         UnitType unit = getUnitTypeFromOp(completing->op);
-        pending_removals.push_back({completing->tag, unit}); // freed at next cycle's Step 1
+        pending_removals.push_back({completing->tag, unit}); // freed at next cycle's step 1
     }
 }
 

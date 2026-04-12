@@ -27,7 +27,7 @@ struct LSQEntry {
     uint64_t unique_id = 0;
 };
 
-// Holds a CDB result that the LSQ produced internally this cycle.
+// Holds a CDB result that the LSQ produced internally this cycle
 // It is applied to waiting entries at the start of the next cycle
 struct PendingCapture {
     int  tag;
@@ -41,7 +41,7 @@ public:
     int latency;
     int rs_size;
 
-    // CDB results produced by LSQ entries (LWs) this cycle applied next cycle
+    // CDB results produced by LSQ entries this cycle applied next cycle
     std::deque<PendingCapture> pending_captures;
 
     // Dependency capture

@@ -301,7 +301,7 @@ void handleBranch(const string& line, int index, Instruction& currInst, unordere
                         currInst.imm = label_to_pc[label];
                     }
                     else {
-                        currInst.imm =  -1;// need to set to the next available PC in case label is defined later in the code
+                        currInst.imm =  -1;
                             
                     }
                     label = "";

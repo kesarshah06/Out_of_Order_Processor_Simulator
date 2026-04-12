@@ -375,7 +375,7 @@ void Processor::stageDecode() {
 
     if (inst.op == OpCode::J) {
         ROB.back().readybit    = true;  // J has no data result; commit in next cycle
-        ROB.back().ready_cycle = clock_cycle; // gate: can't commit same cycle as decode
+        ROB.back().ready_cycle = clock_cycle; // can't commit same cycle as decode
     }
 
     if (inst.op != OpCode::J) {
@@ -405,9 +405,7 @@ ExecutionUnit* Processor::findExecutionUnitByType(std::vector<ExecutionUnit>& un
 void Processor::stageExecuteAndBroadcast() {
     cdb.clear();
 
-    // ── Step 1: Release RS entries that completed in the PREVIOUS cycle ──────────
-    // Mirrors the reference's releaseCompletedRSEntries() called before execute.
-    // Freed slots become visible to the Issue step below.
+    //  Release RS entries that completed in the previous cycle .   
     for (auto& unit : units) {
         for (const auto& [tag, unitType] : unit.pending_removals) {
             unit.removeFromRSByTag(tag, unitType);
@@ -415,9 +413,8 @@ void Processor::stageExecuteAndBroadcast() {
         unit.pending_removals.clear();
     }
 
-    // ── Step 2: Issue oldest ready instruction to each ALU pipeline ──────────────
-    // Happens BEFORE execute/capture so newly woken entries (from last cycle's CDB)
-    // are issuable, but entries woken by THIS cycle's CDB must wait until next cycle.
+    // Issue oldest ready instruction to each ALU pipeline 
+  
     for (auto& unit : units) {
         if (unit.name == UnitType::LOADSTORE) continue;
         int idx = unit.selectOldestReadyInstruction(unit.name);
@@ -426,28 +423,28 @@ void Processor::stageExecuteAndBroadcast() {
             if (!slot.in_pipeline && !unit.Pipeline.empty() &&
                 unit.Pipeline.back() == std::nullopt) {
                 slot.in_pipeline = true;
-                unit.issueToPipeline(slot, cdb); // latency-1 dispatch; completes N+latency-1
+                unit.issueToPipeline(slot, cdb); 
             }
         }
     }
 
-    // ── Step 3: Advance ALU pipelines (produce results → CDB) ──────────────────
+    // Advance ALU pipelines 
     for (auto& unit : units) {
         if (unit.name == UnitType::LOADSTORE) continue;
-        unit.advancePipeline(cdb); // pending_removals deferred; slots freed next cycle
+        unit.advancePipeline(cdb); // pending_removals buffer is updated inside advancePipeline when instructions complete this cycle
     }
 
-    // ── Step 4: Execute LSQ (single-decrement, in-order issue, 1 per cycle) ─────
+    // Execute LSQ 
     lsq.executeLSQCycle(cdb, Memory, ROB);
 
-    // ── Step 5: Capture CDB → wake up RS/LSQ waiters ────────────────────────────
-    // Happens AFTER issue so newly woken entries cannot be issued until next cycle.
+    //  Capture CDB 
+
     lsq.captureFromCDB_LSQ(cdb);
     for (auto& unit : units) {
         unit.captureFromCDB(cdb);
     }
 
-    // ── Step 6: Update ROB from CDB ─────────────────────────────────────────────
+    // Update ROB from CDB 
     for (const Result& res : cdb.getResults()) {
         if (res.tag < (int)ROB.size()) {
             ROB[res.tag].readybit    = true;
@@ -470,8 +467,8 @@ bool Processor::stageCommit() {
 
     if (!head.readybit) return true;
 
-    // Commit gate: cannot commit in the same cycle the result was produced
-    // (matches reference: if (entry.ready_cycle == clock_cycle) return;)
+    // cannot commit in the same cycle the result was produced
+    
     if (head.ready_cycle == clock_cycle) return true;
 
     // Check exception at commit
@@ -482,7 +479,7 @@ bool Processor::stageCommit() {
         lsq.flush();
         fetch_buffer.clear();
         std::fill(RAT.begin(), RAT.end(), -1);
-        return false; // treated like a flush → stageFetch will NOT run (avoids BP corrupting pc)
+        return false; // treated like a flush
     }
 
     if(head.is_branch) {
@@ -540,7 +537,7 @@ bool Processor::stageCommit() {
 }
 bool Processor::step() {
     // Stage order matches reference exactly:
-    // Execute → Decode → Commit → Fetch → clock_cycle++
+ 
     stageExecuteAndBroadcast();
     stageDecode();
     bool pipeline_not_flushed = stageCommit();
