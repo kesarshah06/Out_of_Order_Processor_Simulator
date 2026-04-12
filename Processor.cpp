@@ -183,7 +183,10 @@ void Processor::stageDecode() {
     newROBEntry.readybit = false;
     newROBEntry.arch_reg_id = inst.dest;
     newROBEntry.reg_value = 0; // will be updated when the instruction is executed
-    newROBEntry.inst_pc = inst.pc; // store the PC of the instruction in the ROB entry for branch resolution
+    newROBEntry.inst_pc = inst.pc;
+    newROBEntry.op = inst.op;
+    newROBEntry.unique_id = next_instruction_id++;
+ // store the PC of the instruction in the ROB entry for branch resolution
     newROBEntry.predicted_taken = inst.predicted_taken;
     newROBEntry.branch_taken = false;
     newROBEntry.branch_target = 0;
@@ -219,6 +222,7 @@ void Processor::stageDecode() {
         lsq.addToLSQ(
             inst.op,
             lw_rob_tag, // rob tag
+            newROBEntry.unique_id,
             base_val, base_rdy, base_tag,
             inst.imm, // offset
             0, false, -1 // data for store, not ready
@@ -255,6 +259,7 @@ void Processor::stageDecode() {
         lsq.addToLSQ(
             inst.op,
             sw_rob_tag, // rob tag
+            newROBEntry.unique_id,
             base_val, base_rdy, base_tag, // base value for store
             inst.imm, // offset
             data_val, data_rdy, data_tag // store data
@@ -366,7 +371,8 @@ void Processor::stageDecode() {
     ROB.push_back(newROBEntry); // add the instruction to the ROB
 
     if (inst.op == OpCode::J) {
-        ROB.back().readybit = true;  // J has no data result directly goes to commit
+        ROB.back().readybit    = true;  // J has no data result; commit in next cycle
+        ROB.back().ready_cycle = clock_cycle; // gate: can't commit same cycle as decode
     }
 
     if (inst.op != OpCode::J) {
@@ -394,81 +400,79 @@ ExecutionUnit* Processor::findExecutionUnitByType(std::vector<ExecutionUnit>& un
 }
 
 void Processor::stageExecuteAndBroadcast() {
+    cdb.clear();
 
+    // ── Step 1: Release RS entries that completed in the PREVIOUS cycle ──────────
+    // Mirrors the reference's releaseCompletedRSEntries() called before execute.
+    // Freed slots become visible to the Issue step below.
+    for (auto& unit : units) {
+        for (const auto& [tag, unitType] : unit.pending_removals) {
+            unit.removeFromRSByTag(tag, unitType);
+        }
+        unit.pending_removals.clear();
+    }
 
-    cdb.clear(); // clear CDB at the beginning of the execute stage
-
+    // ── Step 2: Issue oldest ready instruction to each ALU pipeline ──────────────
+    // Happens BEFORE execute/capture so newly woken entries (from last cycle's CDB)
+    // are issuable, but entries woken by THIS cycle's CDB must wait until next cycle.
     for (auto& unit : units) {
         if (unit.name == UnitType::LOADSTORE) continue;
-        unit.executeCycle(cdb);   // calls advancePipeline then produceResult then cdb
-    }
-    // Execute the LSQ first (maintains 1-cycle ALU->LSQ delay)
-    lsq.executeLSQCycle(cdb, Memory);
-
-    // Capture CDB results immediately after
-    lsq.captureFromCDB_LSQ(cdb);
-    
-
-    // finding an instruction that has both source values ready and issuing it to the pipeline of the corresponding unit
-   
-    for(auto& unit : units) {
-        if (unit.name == UnitType::LOADSTORE) continue;
         int idx = unit.selectOldestReadyInstruction(unit.name);
-        if(idx != -1) {
-            if(!unit.Pipeline.empty() && unit.Pipeline.back() == std::nullopt && !unit.RS[unit.name][idx].in_pipeline) { // if pipeline is not busy and the instruction is not already in pipeline
-                unit.RS[unit.name][idx].in_pipeline = true; // mark the instruction as in pipeline to prevent re-issuing
-                unit.issueToPipeline(unit.RS[unit.name][idx], cdb);
-                //unit.removeFromRS(idx, unit.name);
+        if (idx != -1) {
+            auto& slot = unit.RS[unit.name][idx];
+            if (!slot.in_pipeline && !unit.Pipeline.empty() &&
+                unit.Pipeline.back() == std::nullopt) {
+                slot.in_pipeline = true;
+                unit.issueToPipeline(slot, cdb); // latency-1 dispatch; completes N+latency-1
             }
         }
     }
-/*
-    for(auto& unit : units) {
-        for(auto& [u, slots] : unit.RS) {
-            for(auto& entry : slots) {
-                if(entry.busy && entry.just_woke_up) {
-                    entry.just_woke_up = false;
-                }
-            }
-        }
-    }
-        */
 
-    for(auto& unit : units) {
-        unit.captureFromCDB(cdb);
-  
+    // ── Step 3: Advance ALU pipelines (produce results → CDB) ──────────────────
+    for (auto& unit : units) {
+        if (unit.name == UnitType::LOADSTORE) continue;
+        unit.advancePipeline(cdb); // pending_removals deferred; slots freed next cycle
     }
-    // Update ROB from CDB results 
-    bool exception_this_cycle = false;
-    for(const Result& res : cdb.getResults()) {
-        if(res.tag < (int)ROB.size()) {
-            ROB[res.tag].readybit  = true;
-            ROB[res.tag].reg_value = res.value;
+
+    // ── Step 4: Execute LSQ (single-decrement, in-order issue, 1 per cycle) ─────
+    lsq.executeLSQCycle(cdb, Memory, ROB);
+
+    // ── Step 5: Capture CDB → wake up RS/LSQ waiters ────────────────────────────
+    // Happens AFTER issue so newly woken entries cannot be issued until next cycle.
+    lsq.captureFromCDB_LSQ(cdb);
+    for (auto& unit : units) {
+        unit.captureFromCDB(cdb);
+    }
+
+    // ── Step 6: Update ROB from CDB ─────────────────────────────────────────────
+    for (const Result& res : cdb.getResults()) {
+        if (res.tag < (int)ROB.size()) {
+            ROB[res.tag].readybit    = true;
+            ROB[res.tag].reg_value   = res.value;
+            ROB[res.tag].ready_cycle = clock_cycle; // commit gate uses this
             if (res.is_branch) {
                 ROB[res.tag].branch_taken  = res.taken;
                 ROB[res.tag].branch_target = res.target_pc;
             }
             if (res.has_exceptions) {
-                //exception = true;
                 ROB[res.tag].has_exception = true;
-                exception_this_cycle = true;
             }
         }
     }
-
-    
-
-    //Forward CDB results to RS entries and LSQ
-};
+}
 bool Processor::stageCommit() {
-    if(ROB.empty()) return true;
+    if (ROB.empty()) return true;
 
     ROBEntry& head = ROB[0];
-    
-    if(!head.readybit) return true;
 
-    // Check exception at commit 
-    if(head.has_exception) {
+    if (!head.readybit) return true;
+
+    // Commit gate: cannot commit in the same cycle the result was produced
+    // (matches reference: if (entry.ready_cycle == clock_cycle) return;)
+    if (head.ready_cycle == clock_cycle) return true;
+
+    // Check exception at commit
+    if (head.has_exception) {
         exception = true;
         pc = head.inst_pc-1;
         ROB.clear();
@@ -533,27 +537,24 @@ bool Processor::stageCommit() {
     return true;
 }
 bool Processor::step() {
-    clock_cycle++;
-    //std::cout << "--- Cycle " << clock_cycle << " ---" << std::endl;
+    // Stage order matches reference exactly:
+    // Execute → Decode → Commit → Fetch → clock_cycle++
+    stageExecuteAndBroadcast();
+    stageDecode();
     bool pipeline_not_flushed = stageCommit();
-    // If the pipeline was flushed skip the rest of the stages this cycle to squash instr
-    if(pipeline_not_flushed) {
-        stageExecuteAndBroadcast(); 
-        stageDecode();
+    if (pipeline_not_flushed) {
         stageFetch();
     }
-    
-    // If an exception was handled this cycle stop simulation
-    debugPrintCycle();
 
-    if(exception) {
-        return false;
-    }
+    //debugPrintCycle();
+
+    clock_cycle++;
+
+    if (exception) return false;
 
     bool done = fetch_buffer.empty() && ROB.empty() &&
                 lsq.isEmpty() && pc >= (int)inst_memory.size();
     return !done;
-
 }
 
 void Processor::dumpArchitecturalState() {

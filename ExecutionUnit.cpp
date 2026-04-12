@@ -108,32 +108,21 @@ void ExecutionUnit::captureFromCDB(const CommonDataBus& cdb) {
 }
 
 void ExecutionUnit::advancePipeline(CommonDataBus& cdb) {
-    // Shift first then broadcast popped 
+    // Capture front before shifting
+    std::optional<PipelineStage> completing = Pipeline[0];
 
-    
-    // Check which cycle completing
-    std::optional<PipelineStage> completing;
-    if(Pipeline.size() > 1) completing = Pipeline[1];
-    else completing = Pipeline[0]; //set here
-    
-    // Shift everything left (cycle step)
+    // Shift everything left (one pipeline stage per cycle)
     for (size_t i = 0; i + 1 < Pipeline.size(); i++) {
         Pipeline[i] = Pipeline[i + 1];
     }
-    Pipeline.back() = std::nullopt; // new empty stage at the back
-    
-    // Now broadcast the one that just completed
+    Pipeline.back() = std::nullopt;
+
+    // Broadcast completed instruction and DEFER RS removal to next cycle
+    // (mirrors reference: releaseCompletedRSEntries() runs at START of next step())
     if (completing.has_value()) {
         produceResult(cdb, completing.value());
-        //make the slot for this stage busy = false in RS so that it can be removed from RS in the next cycle
-        completing->busy = false;
         UnitType unit = getUnitTypeFromOp(completing->op);
-        if (this->name == UnitType::DIVIDER) {
-            pending_removals.push_back({completing->tag, unit});
-        } else {
-            removeFromRSByTag(completing->tag, unit);
-        }
-        
+        pending_removals.push_back({completing->tag, unit}); // freed at next cycle's Step 1
     }
 }
 

@@ -12,6 +12,7 @@ class Processor {
 public:
     int pc;
     int clock_cycle;
+    uint64_t next_instruction_id = 0;
     int rob_size;
     int logic_rs_size;
     int adder_rs_size;

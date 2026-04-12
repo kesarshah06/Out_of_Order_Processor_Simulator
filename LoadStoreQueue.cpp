@@ -15,68 +15,45 @@ bool LoadStoreQueue::isEmpty() const {
     return entries.empty();
 }
 
-void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memory) {
+
+void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memory, std::vector<ROBEntry>& ROB) {
     bool older_started_this_cycle = false;
 
+    for (auto& e : entries) e.just_finished = false;
     for (size_t i = 0; i < entries.size(); ++i) {
         LSQEntry& e = entries[i];
         if (e.memory_done) continue;
 
-        // only one entry may start per cycle
+        // Only one entry may START per cycle (in-order issue)
         if (!e.executed) {
-            // If operands are not ready, this entry is a blocking barrier for all new entries
+            // If operands are not ready, block younger entries 
             if (!e.base_ready || (e.op == OpCode::SW && !e.data_ready)) {
-                // Block younger entries without claiming the start slot
-                older_started_this_cycle = true;
+                older_started_this_cycle = true;  // barrier: nothing younger can start
                 continue;
             }
             if (older_started_this_cycle) {
-                // An older entry already started this cycle; wait our turn
+                // An older entry already started this cycle; wait
                 continue;
             }
 
             int target_addr = e.base_reg_value + e.offset;
-            bool clash = false;
-            bool clash_sw_done = false; // true if the clashing SW is already memory_done
-            // Check for store-load forwarding clashes
-            if (e.op == OpCode::LW) {
-                for (size_t j = 0; j < i; ++j) {
-                    if (entries[j].op == OpCode::SW && entries[j].executed && entries[j].address_value == target_addr) {
-                        clash = true;
-                        clash_sw_done = entries[j].memory_done;
-                        break;
-                    }
-                }
-            }
-
-            // Only stall for one penalty cycle if the matching SW is still in-flight.
-            // If the SW is already done, the LW starts immediately (forwarded value, no penalty).
-            if (clash && !clash_sw_done && !e.fwd_penalty_applied) {
-                e.fwd_penalty_applied = true;
-                older_started_this_cycle = true;
-                continue;
-            }
-
             e.address_value = target_addr;
             e.executed = true;
-            // Short-circuit the latency if this is a store-load forwarding situation.
-            if (clash) {
-                e.cycles_remaining = 3; // EXACT latency to match the 12-cycle expectation
-            } else {
-                e.cycles_remaining = latency;
-            }
-            older_started_this_cycle = true; // now we truly claimed the start slot
-            // No continue — fall through to decrement cycles_remaining this same cycle
+            e.cycles_remaining = latency;   // single-decrement: decrement once at end of this cycle
+            older_started_this_cycle = true;
         }
 
-        //decrease cycles as alr executing
+        // Decrement countdown
         e.cycles_remaining--;
         if (e.cycles_remaining > 0) continue;
 
-        // memory access completes this cycle
+        // Memory access completes this cycle
         if (e.op == OpCode::LW) {
             int val = 0;
             bool forwarded = false;
+
+            // 1. Prefer forwarding from a younger-but-older SW entry in the LSQ
+            //    (SW still in LSQ, i.e., not yet committed to memory)
             for (size_t j = i; j-- > 0; ) {
                 LSQEntry& older = entries[j];
                 if (older.op == OpCode::SW && older.executed &&
@@ -86,28 +63,55 @@ void LoadStoreQueue::executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memor
                     break;
                 }
             }
+
+            // 2. Forward from a committed-but-un-retired SW in the ROB
+            //    (SW left the LSQ; ROB still has store_address/store_value)
             if (!forwarded) {
-                bool exc = (e.address_value < 0 ||
-                            e.address_value >= (int)Memory.size());
+                uint64_t best_id = 0;
+                bool found_rob = false;
+                for (int k = 0; k < (int)ROB.size(); ++k) {
+                    if (ROB[k].unique_id >= e.unique_id) continue;
+                    if (ROB[k].op == OpCode::SW && ROB[k].readybit &&
+                        ROB[k].store_address == e.address_value &&
+                        ROB[k].unique_id > best_id) {
+                        best_id = ROB[k].unique_id;
+                        val = ROB[k].store_value;
+                        found_rob = true;
+                    }
+                }
+                if (found_rob) forwarded = true;
+            }
+
+            // 3. Fall back to memory (SW already committed to memory)
+            if (!forwarded) {
+                bool exc = (e.address_value < 0 || e.address_value >= (int)Memory.size());
                 val = exc ? 0 : Memory[e.address_value];
                 cdb.addResult(Result{e.rob_tag, false, val, false, 0, exc});
             } else {
                 cdb.addResult(Result{e.rob_tag, false, val, false, 0, false});
             }
-            // Buffer in pending_captures so SW entries waiting on this LW's tag
-            // receive the value at the START of the NEXT cycle (1-cycle delay,
-            // matching the behaviour of ALU→LSQ forwarding via the CDB).
+
+            // Pending capture for LSQ entries waiting on this LW's tag (1-cycle ALU delay)
             pending_captures.push_back({e.rob_tag, val});
             e.memory_done = true;
+            e.just_finished = true;
         }
         else if (e.op == OpCode::SW) {
-            if (!e.data_ready) continue; // wait for store data before marking done
-            cdb.addResult(Result{e.rob_tag, false, 0, false, 0, false});
+            if (!e.data_ready) continue;   // wait for store data
+
+            // Set store address/value in ROB for LW forwarding from ROB path
+            if (e.rob_tag < (int)ROB.size()) {
+                ROB[e.rob_tag].store_address = e.address_value;
+                ROB[e.rob_tag].store_value   = e.data_value;
+            }
+            // Broadcast the address so ROB captures store_address in reg_value too
+            cdb.addResult(Result{e.rob_tag, false, e.address_value, false, 0, false});
             e.memory_done = true;
+            e.just_finished = true;
         }
     }
 
-    // erase complete lws
+    // Erase completed LW entries from LSQ
     for (auto it = entries.begin(); it != entries.end(); ) {
         if (it->memory_done && it->op == OpCode::LW) it = entries.erase(it);
         else ++it;
@@ -154,7 +158,7 @@ void LoadStoreQueue::captureFromCDB_LSQ(const CommonDataBus& cdb) {
     }
 }
 
-bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag,
+bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag, uint64_t unique_id,
     int base_val, bool base_ready, int base_tag,
     int offset,
     int data_val, bool data_ready, int data_tag) {
@@ -166,6 +170,7 @@ bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag,
     LSQEntry newEntry;
     newEntry.op = op;
     newEntry.rob_tag = rob_tag;
+    newEntry.unique_id = unique_id;
     newEntry.base_reg_value = base_val;
     newEntry.base_ready   = base_ready;
     newEntry.base_reg_tag = base_ready ? -1 : base_tag;
@@ -173,8 +178,8 @@ bool LoadStoreQueue::addToLSQ(OpCode op, int rob_tag,
     newEntry.data_value = data_val;
     newEntry.data_ready = data_ready;
     newEntry.data_tag = data_ready ? -1 : data_tag;
-    newEntry.fwd_penalty_applied = false;
-  
+
+
     entries.push_back(newEntry);
     return true;
 }

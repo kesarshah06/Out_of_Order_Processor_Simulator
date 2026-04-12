@@ -20,10 +20,11 @@ struct LSQEntry {
     int  data_value    = 0;
     int  data_tag      = -1;   // RAT tag for store data (if not ready)
 
-    bool executed      = false; // address computed in executeLSQCycle
+    bool executed      = false; // address computed
     bool memory_done  = false; // has completed memory access 
     int cycles_remaining = -1;
-    bool fwd_penalty_applied = false;
+    bool just_finished = false;
+    uint64_t unique_id = 0;
 };
 
 // Holds a CDB result that the LSQ produced internally this cycle.
@@ -48,13 +49,13 @@ public:
     void captureFromCDB_LSQ(const CommonDataBus& cdb);
 
     // Core cycle — only head can execute if address ready
-    void executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memory);
+    void executeLSQCycle(CommonDataBus& cdb, std::vector<int>& Memory, std::vector<ROBEntry>& ROB);
 
     // Called by ROB at commit for stores
     void commitStore(std::vector<int>& Memory);
 
     // Queue management
-    bool addToLSQ(OpCode op, int rob_tag,
+    bool addToLSQ(OpCode op, int rob_tag, uint64_t unique_id,
         int base_val, bool base_ready, int base_tag,
         int offset,
         int data_val, bool data_ready, int data_tag);

@@ -15,6 +15,7 @@ struct Instruction {
     int imm;
     int pc;
     bool predicted_taken = false;
+    uint64_t unique_id = 0;
 };
 
 struct ProcessorConfig {
@@ -51,6 +52,11 @@ struct ROBEntry {
     int branch_pc = -1;
     bool predicted_taken = false;
     bool has_exception = false;
+    OpCode op;
+    uint64_t unique_id = 0;
+    int ready_cycle = -1;  // cycle when readybit was set; commit gate uses this
+    int store_value = 0;   // for SW: data to be written to memory
+    int store_address = 0; // for SW: effective memory address
 };
 
 struct RSEntry {
